@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.10.1";
+  const APP_VERSION = "1.10.2";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -429,7 +429,7 @@
         else out.push({ nivel: "info", texto: "En " + anio + " quedaron " + plural(o.disponibles, "día ordinario", "días ordinarios") + " sin usar." });
       }
       if (o.porPedir + n.porPedir > 0) {
-        out.push({ nivel: "warn", texto: plural(o.porPedir + n.porPedir, "día previsto está", "días previstos están") + " todavía sin pedir en el portal de RR. HH." });
+        out.push({ nivel: "warn", texto: plural(o.porPedir + n.porPedir, "día previsto", "días previstos") + " de " + anio + " todavía " + (o.porPedir + n.porPedir === 1 ? "está" : "están") + " sin pedir en el portal de RR. HH." });
       }
       if (o.pasadosSinPedir + n.pasadosSinPedir > 0) {
         out.push({ nivel: "info", texto: plural(o.pasadosSinPedir + n.pasadosSinPedir, "día ya pasado figura", "días ya pasados figuran") + " como «por pedir». Si ya los disfrutaste, márcalos como aprobados en Periodos." });
@@ -1575,7 +1575,8 @@
      Guía para pedir en el portal de RR. HH. (formulario «New vacation request»)
      ------------------------------------------------------------------------ */
   /** Solicitudes pendientes de pedir: un tramo seguido por bolsa y año, Standard antes que Special */
-  function solicitudesPorPedir() {
+  let GUIA_ANIO = null; // año que muestra la guía del portal (null = todos)
+  function solicitudesPorPedir(soloAnio) {
     const hoy = todayStr();
     const anios = new Set();
     for (const [d, v] of Object.entries(ST.datos.vacaciones)) {
@@ -1583,6 +1584,7 @@
     }
     const out = [];
     for (const anio of Array.from(anios).sort()) {
+      if (soloAnio != null && anio !== soloAnio) continue;
       const lista = ST.motor.periodos(anio, ST.datos).filter((p) => p.estado === "plan" && p.fin >= hoy);
       lista.sort((a, b) => (a.bolsa === b.bolsa ? (a.inicio < b.inicio ? -1 : 1) : a.bolsa === "ordinaria" ? -1 : 1));
       const s = ST.motor.saldo(anio, ST.datos, hoy);
@@ -1599,19 +1601,24 @@
   function renderBannersPortal() {
     const sol = solicitudesPorPedir();
     const dias = sol.reduce((n, x) => n + x.p.laborables, 0);
-    const texto = sol.length ? plural(sol.length, "solicitud", "solicitudes") + " por pedir en el portal (" + plural(dias, "día", "días") + ")" : "";
+    const aniosSol = Array.from(new Set(sol.map((x) => x.anio))).sort();
+    const texto = sol.length ? plural(sol.length, "solicitud", "solicitudes") + " por pedir en el portal (" + plural(dias, "día", "días") + " de " + aniosSol.join(" y ") + ")" : "";
     document.querySelectorAll(".portal-banner-slot").forEach((slot) => {
       slot.innerHTML = sol.length
         ? '<div class="portal-banner"><span><b>' + texto + "</b><br>Te guío campo por campo con el formulario «New vacation request».</span>" +
           '<button class="primary-btn" type="button" data-abrir-portal>Pedir en el portal</button></div>'
         : "";
     });
+    // En el panel de días, solo lo del año que se está viendo
+    const solA = solicitudesPorPedir(UI.anioBolsas);
+    const diasA = solA.reduce((n, x) => n + x.p.laborables, 0);
     const b = $("bolsasPortal");
-    b.classList.toggle("hidden", !sol.length);
-    b.textContent = "Pedir en el portal: " + texto + " →";
+    b.classList.toggle("hidden", !solA.length);
+    b.textContent = "Pedir en el portal: " + plural(solA.length, "solicitud", "solicitudes") + " de " + UI.anioBolsas + " (" + plural(diasA, "día", "días") + ") →";
   }
 
-  function abrirGuiaPortal() {
+  function abrirGuiaPortal(anio) {
+    GUIA_ANIO = typeof anio === "number" ? anio : null;
     pintarGuiaPortal();
     $("portalModal").classList.remove("hidden");
     document.body.classList.add("modal-open");
@@ -1621,7 +1628,7 @@
     document.body.classList.remove("modal-open");
   }
   function pintarGuiaPortal() {
-    const sol = solicitudesPorPedir();
+    const sol = solicitudesPorPedir(GUIA_ANIO);
     const cont = $("portalPasos");
     if (!sol.length) {
       cont.innerHTML = '<div class="empty">No te queda nada por pedir. ✓</div>';
@@ -2077,8 +2084,8 @@
   function enlazar() {
     $("prevBtn").addEventListener("click", () => mover(-1));
     $("nextBtn").addEventListener("click", () => mover(1));
-    $("bolsasPrev").addEventListener("click", () => { UI.anioBolsas--; renderBolsas(); renderAvisos(); });
-    $("bolsasNext").addEventListener("click", () => { UI.anioBolsas++; renderBolsas(); renderAvisos(); });
+    $("bolsasPrev").addEventListener("click", () => { UI.anioBolsas--; renderBolsas(); renderAvisos(); renderBannersPortal(); });
+    $("bolsasNext").addEventListener("click", () => { UI.anioBolsas++; renderBolsas(); renderAvisos(); renderBannersPortal(); });
     $("todayBtn").addEventListener("click", () => {
       UI.anioBolsas = anioBolsasPorDefecto();
       const h = todayStr();
@@ -2152,8 +2159,8 @@
     }));
 
     // Guía del portal
-    document.addEventListener("click", (e) => { if (e.target.closest("[data-abrir-portal]")) abrirGuiaPortal(); });
-    $("bolsasPortal").addEventListener("click", abrirGuiaPortal);
+    document.addEventListener("click", (e) => { if (e.target.closest("[data-abrir-portal]")) abrirGuiaPortal(null); });
+    $("bolsasPortal").addEventListener("click", () => abrirGuiaPortal(UI.anioBolsas));
     document.querySelectorAll("[data-cerrar-portal]").forEach((b) => b.addEventListener("click", cerrarGuiaPortal));
     $("portalModal").addEventListener("click", (e) => { if (e.target === $("portalModal")) cerrarGuiaPortal(); });
 

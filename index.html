@@ -40,7 +40,7 @@
     <button class="tab" data-view="resumen" type="button"><span class="tab-ico">Σ</span><span>Resumen</span></button>
     <button class="tab" data-view="puentes" type="button"><span class="tab-ico">⌒</span><span>Puentes</span></button>
     <button class="tab" data-view="ajustes" type="button"><span class="tab-ico">⚙</span><span>Ajustes</span></button>
-    <a class="tab tab-link" href="ninheras/" title="Abrir la app de las niñeras"><span>Niñeras ↗</span></a>
+    <a class="tab tab-link" href="ninheras/" title="Abrir la app de las niñeras"><span class="tab-ico">€</span><span>Niñeras</span></a>
   </nav>
 </header>
 
@@ -226,10 +226,11 @@
           <p class="hint"><a href="ninheras/">Niñeras ↗</a>: cuentas mensuales, mensaje e imagen para WhatsApp. Comparte con esta app los niños, los festivos, el cole y tus vacaciones. Se instala aparte con su propio icono.</p>
           <h2 class="card-title" style="margin-top:14px">Calendario oficial</h2>
           <div id="oficialInfo" class="hint"></div>
+          <p class="hint">Los festivos y el calendario escolar no se suben desde aquí. Basta con pedírselo a Claude («actualiza los festivos y el calendario escolar de 2027-28 en la app de vacaciones»): busca las fuentes oficiales y actualiza el archivo común. Las dos apps lo cogen solas.</p>
           <h3 class="sub-title">Copia de seguridad</h3>
           <div class="row-btns">
             <button id="exportJsonBtn" class="ghost-btn dark" type="button">Descargar mis datos</button>
-            <label class="ghost-btn dark file-btn">Importar datos<input id="importJson" type="file" accept=".json,application/json"></label>
+            <label class="ghost-btn dark file-btn">Restaurar una copia<input id="importJson" type="file" accept=".json,application/json"></label>
           </div>
           <p class="hint">Además, cada cambio queda guardado en el historial de tu repositorio privado.</p>
         </section>

@@ -129,6 +129,9 @@ tfoot td{font-weight:700;border-bottom:0}
 .hours5{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .hours5 label{display:flex;flex-direction:column;font-size:.75rem;font-weight:700;color:var(--muted);gap:2px}
 .hours5 input{width:100%}
+.aviso{color:#9a5a12;font-weight:600;margin-top:4px}
+.horario{border:1px solid var(--line);border-radius:10px;padding:8px;margin:6px 0;display:flex;flex-direction:column;gap:6px}
+.horario .fl{display:flex;flex-direction:column;gap:3px;font-size:.8rem;font-weight:700;color:var(--muted)}
 .hol{display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto}
 .hol div{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.9rem;padding:3px 0;border-bottom:1px dashed var(--line)}
 .status{font-size:.78rem;color:var(--muted);text-align:right;background:none;border:0;padding:0;font-weight:500}
@@ -205,6 +208,7 @@ const keyOf=(y,m,d)=>`${y}-${pad(m+1)}-${pad(d)}`;
 const parseKey=k=>{const [y,m,d]=k.split("-").map(Number);return {y,m:m-1,d}};
 const eur=v=>new Intl.NumberFormat("es-ES",{style:"currency",currency:"EUR"}).format(v);
 const num=v=>new Intl.NumberFormat("es-ES",{maximumFractionDigits:2}).format(v);
+const fechaES=k=>{const p=parseKey(k);return `${pad(p.d)}/${pad(p.m+1)}/${p.y}`};
 const clone=o=>JSON.parse(JSON.stringify(o));
 const wd=(y,m,d)=>(new Date(y,m,d).getDay()+6)%7; // 0 = lunes
 
@@ -279,11 +283,12 @@ function defaultHours(n,k){
   if(holidayName(k)!==undefined) return 0;
   if(n.school!==false&&inSchool(k)) return 0;
   const when=n.when||"home";
-  if(when==="quincenal") return quincenal(k)?(Number(n.hours[w])||0):0;
+  const hr=horarioDe(n,k);if(!hr) return 0;
+  if(when==="quincenal") return quincenal(k)?(Number(hr.h[w])||0):0;
   if(n.vac==="noviene"&&onVacation(k)) return 0;
   if(when==="home"&&isAway(k)) return 0;
   if(when==="away"&&!isAway(k)) return 0;
-  return Number(n.hours[w])||0;
+  return Number(hr.h[w])||0;
 }
 function hoursFor(n,k){
   const o=S.days[k];
@@ -363,11 +368,25 @@ Store.prototype.push=async function(mensaje){
   }
   throw new Error("conflicto");
 };
+/** Cada niñera tiene horarios con fechas (uno por curso). Fuera de ellos no viene, salvo cambios a mano */
+function prep(x){
+  for(const n of x.nannies||[]){
+    if(!Array.isArray(n.horarios)) n.horarios=[{desde:"",hasta:"",h:(n.hours||[0,0,0,0,0]).slice()}];
+    delete n.hours;
+  }
+  return x;
+}
+/** Un horario nuevo sin fecha de inicio no se aplica hasta que se la pongas (solo el primero puede no tenerla) */
+function horarioDe(n,k){return (n.horarios||[]).find((r,i)=>(r.desde?k>=r.desde:i===0)&&(!r.hasta||k<=r.hasta))||null}
+/** Fecha en que se acaba el último horario ("" si alguno no tiene fin) */
+function ultimoFin(n){const hs=n.horarios||[];if(!hs.length||hs.some(r=>!r.hasta))return "";return hs.map(r=>r.hasta).sort().pop()}
+/** Hitos del calendario oficial: inicio de curso, último día de clase */
+function hitos(re){return ((OF&&OF.escolar)||[]).filter(e=>e.tipo==="hito"&&re.test(e.nombre||"")).map(e=>e.desde).sort()}
 const STN=new Store("ninheras.json","nin.store.v1");
 const STV=new Store("datos.json","nin.vac.v1");
 
 function cargarLocal(){
-  if(STN.local)S=Object.assign(clone(DEFAULT),clone(STN.local));
+  if(STN.local)S=prep(Object.assign(clone(DEFAULT),clone(STN.local)));
   if(STV.local)VD=V.normalizar(clone(STV.local));
   try{const of=JSON.parse(localStorage.getItem("vac.oficial.v1")||"null");if(of)ponerOficial(of)}catch(e){}
 }
@@ -387,7 +406,7 @@ async function subir(){
   try{
     await STN.push("Niñeras: cambios");
     await STV.push("Niñeras: cambios de niños");
-    S=Object.assign(clone(DEFAULT),clone(STN.local));VD=V.normalizar(clone(STV.local));
+    S=prep(Object.assign(clone(DEFAULT),clone(STN.local)));VD=V.normalizar(clone(STV.local));
     status("Guardado "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"}));
   }catch(e){status("No se pudo guardar: queda en este dispositivo",true)}
 }
@@ -398,7 +417,7 @@ async function descargar(){
   try{
     const [rn]=await Promise.all([STN.pull(),STV.pull()]);
     if(rn==="nuevo"){status("Falta ninheras.json en GitHub",true);return}
-    S=Object.assign(clone(DEFAULT),clone(STN.local));VD=V.normalizar(clone(STV.local));
+    S=prep(Object.assign(clone(DEFAULT),clone(STN.local)));VD=V.normalizar(clone(STV.local));
     render();
     if(STN.pendiente()||STV.pendiente())await subir();
     else status("Sincronizado "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"}));
@@ -531,8 +550,10 @@ function renderCards(){
     const wa=`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
     const paid=el("input",{type:"checkbox",id:"paid-"+n.id});paid.checked=!!(S.paid[mk]&&S.paid[mk][n.id]);
     paid.addEventListener("change",()=>{S.paid[mk]=S.paid[mk]||{};S.paid[mk][n.id]=paid.checked;save();renderYear()});
+    const fin=ultimoFin(n),iniMes=`${y}-${pad(m+1)}-01`,finMes=`${y}-${pad(m+1)}-31`;
+    const aviso=fin&&fin<finMes?el("div",{class:"hint aviso"},`Su horario termina el ${fechaES(fin)}. Para después, añade el horario nuevo en Ajustes.`):"";
     C.append(el("article",{class:"card "+n.id},
-      el("div",{},el("h3",{},n.name),el("div",{class:"shift"},n.shift?`${n.shift} · ${eur(n.rate)}/h`:`${eur(n.rate)}/h`)),
+      el("div",{},el("h3",{},n.name),aviso,el("div",{class:"shift"},n.shift?`${n.shift} · ${eur(n.rate)}/h`:`${eur(n.rate)}/h`)),
       el("div",{class:"stats"},
         el("div",{class:"stat"},el("b",{},String(s.days.length)),el("span",{},"días")),
         el("div",{class:"stat"},el("b",{},num(s.hours)),el("span",{},"horas")),
@@ -572,9 +593,29 @@ function renderSettings(){
       inp("Turno","text",n.shift,v=>n.shift=v.trim(),"sh-"+n.id),
       inp("€ por hora","number",n.rate,v=>n.rate=Number(String(v).replace(",","."))||0,"rt-"+n.id),
       inp("Móvil (con 34)","tel",n.phone,v=>n.phone=v.trim(),"ph-"+n.id)));
-    const h5=el("div",{class:"hours5"});
-    ["L","M","X","J","V"].forEach((dl,i)=>{const x=el("input",{type:"number",step:"0.5",min:"0",id:`h-${n.id}-${i}`,value:n.hours[i],inputmode:"decimal"});x.addEventListener("change",()=>{n.hours[i]=Number(x.value)||0;save();render()});h5.append(el("label",{for:`h-${n.id}-${i}`},dl,x))});
-    f.append(el("div",{class:"hint"},"Horas normales por día"),h5);
+    f.append(el("div",{class:"hint"},"Horarios: horas normales por día. Fuera de estas fechas no viene, salvo lo que cambies a mano en el calendario."));
+    (n.horarios||[]).forEach((r,ri)=>{
+      const fila=el("div",{class:"horario"});
+      const fd=el("input",{type:"date",value:r.desde||"",id:`hd-${n.id}-${ri}`}),fh=el("input",{type:"date",value:r.hasta||"",id:`hh-${n.id}-${ri}`});
+      fd.addEventListener("change",()=>{r.desde=fd.value;save();render()});fh.addEventListener("change",()=>{r.hasta=fh.value;save();render()});
+      const h5=el("div",{class:"hours5"});
+      ["L","M","X","J","V"].forEach((dl,i)=>{const x=el("input",{type:"number",step:"0.5",min:"0",id:`h-${n.id}-${ri}-${i}`,value:r.h[i],inputmode:"decimal"});x.addEventListener("change",()=>{r.h[i]=Number(String(x.value).replace(",","."))||0;save();render()});h5.append(el("label",{for:`h-${n.id}-${ri}-${i}`},dl,x))});
+      fila.append(el("div",{class:"row"},
+        el("label",{class:"fl",for:`hd-${n.id}-${ri}`},"Desde",fd),
+        el("label",{class:"fl",for:`hh-${n.id}-${ri}`},"Hasta",fh),
+        n.horarios.length>1?el("button",{class:"link",onclick:()=>{if(!confirm("¿Quitar este horario?"))return;n.horarios.splice(ri,1);box.dataset.built="";save();render()}},"Quitar"):""),
+        (!r.desde||!r.hasta)?el("div",{class:"hint"},[r.desde?"":(ri===0?"Sin fecha de inicio.":"No se aplica hasta que pongas la fecha de inicio."),r.hasta?"":"Sin fecha de fin: sigue hasta que pongas una."].filter(Boolean).join(" ")):"",h5);
+      f.append(fila);
+    });
+    f.append(el("button",{onclick:()=>{
+      const ult=n.horarios.slice().sort((x,y)=>(x.hasta||"9")<(y.hasta||"9")?-1:1).pop();
+      const fin=ult&&ult.hasta||"";
+      const ini=fin?(hitos(/^Inicio de curso/).find(d=>d>fin)||""):"";
+      const fc=ini?(hitos(/^Último día de clase/).find(d=>d>ini)||""):"";
+      n.horarios.push({desde:ini,hasta:fc,h:(ult?ult.h:[0,0,0,0,0]).slice()});
+      box.dataset.built="";save();render();
+      toast(ini?"Horario nuevo copiado del anterior. Revisa las horas.":"Horario copiado del anterior. Pon las fechas: el calendario del próximo curso aún no está publicado.");
+    }},"＋ Añadir horario"));
     const wsel=el("select",{id:"wh-"+n.id});
     [["home","Semanas con niños"],["away","Semanas sin niños (amarillas)"],["all","Todas las semanas"],["quincenal","Cada dos semanas (fijo, no depende de los niños)"]].forEach(([v,t])=>{const o=el("option",{value:v},t);if((n.when||"home")===v)o.selected=true;wsel.append(o)});
     wsel.addEventListener("change",()=>{n.when=wsel.value;save();render()});

@@ -565,7 +565,7 @@ body.modal-open { overflow: hidden; }
   }
   .tab { flex-direction: column; gap: 2px; height: auto; padding: 5px 4px; font-size: 10.5px; flex: 1; }
   .tab.active { background: rgba(255,255,255,.12); color: #fff; }
-  .tab-link { display: none; }
+  .tab-link { border-left: 0; border-radius: 9px; }
   .tab-ico { font-size: 17px; }
   .setup-banner { padding: 10px 12px; flex-direction: column; align-items: stretch; }
 
