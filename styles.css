@@ -265,6 +265,10 @@ select, input[type="text"], input[type="password"], input[type="number"], input[
 .month.current { border-color: #9fb2e6; }
 .month-title { display: flex; justify-content: space-between; align-items: baseline; margin: 2px 4px 8px; font-weight: 700; font-size: 14px; }
 .month-title small { font-weight: 500; color: var(--muted); font-size: 11.5px; }
+.mstats { display: flex; gap: 3px; }
+.mstat { font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 99px; background: #eef0f6; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
+.mstat.v.on { background: var(--ord-soft); color: #1d3d99; }
+.mstat.t { background: #fff; border: 1px solid var(--line); }
 .dow { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 10.5px; font-weight: 700; color: var(--muted); margin-bottom: 3px; }
 .dow span:nth-child(n+6) { color: #b0789a; }
 .week { display: grid; grid-template-columns: repeat(7, 1fr); border-radius: 8px; margin-bottom: 2px; position: relative; }
@@ -472,6 +476,7 @@ body.modal-open { overflow: hidden; }
   .day .n { width: 38px; height: 36px; line-height: 36px; border-radius: 10px; }
   .week { margin-bottom: 3px; }
   .month-title { font-size: 16px; }
+  .mstat { font-size: 12px; padding: 3px 8px; }
   .dow { font-size: 12px; }
 
   .periodo { grid-template-columns: 6px 1fr; }

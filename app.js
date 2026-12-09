@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.3.0";
+  const APP_VERSION = "1.4.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -885,7 +885,22 @@
       const diasMes = new Date(Date.UTC(UI.anio, m + 1, 0)).getUTCDate();
       const ultimo = UI.anio + "-" + String(m + 1).padStart(2, "0") + "-" + String(diasMes).padStart(2, "0");
       const esActual = hoy.slice(0, 7) === primero.slice(0, 7);
-      html += '<article class="month' + (esActual ? " current" : "") + '"><div class="month-title"><span>' + cap(MESES[m]) + "</span><small>" + UI.anio + "</small></div>";
+      // Resumen del mes: laborables, vacaciones (cualquier estado) y lo que queda por trabajar
+      let lab = 0, vac = 0;
+      const porEstado = { aprobado: 0, pendiente: 0, plan: 0 };
+      for (let d = primero; d <= ultimo; d = addDays(d, 1)) {
+        if (!M.esLaborable(d)) continue;
+        lab++;
+        const vv = D.vacaciones[d];
+        if (vv) { vac++; porEstado[vv.estado] = (porEstado[vv.estado] || 0) + 1; }
+      }
+      const tituloVac = "Días de vacaciones en " + MESES[m] + ": " + porEstado.aprobado + " aprobados, " + porEstado.pendiente + " pedidos, " + porEstado.plan + " por pedir";
+      html += '<article class="month' + (esActual ? " current" : "") + '"><div class="month-title"><span>' + cap(MESES[m]) + "</span>" +
+        '<span class="mstats">' +
+        '<span class="mstat" title="Días laborables del mes (lunes a viernes no festivos)">Lab ' + lab + "</span>" +
+        '<span class="mstat v' + (vac ? " on" : "") + '" title="' + esc(tituloVac) + '">Vac ' + vac + "</span>" +
+        '<span class="mstat t" title="Laborables menos vacaciones: días que trabajas">Trab ' + (lab - vac) + "</span>" +
+        "</span></div>";
       html += '<div class="dow">' + CABECERA.map((c) => "<span>" + c + "</span>").join("") + "</div>";
       for (let lunes = mondayOf(primero); lunes <= ultimo; lunes = addDays(lunes, 7)) {
         const sem = M.semana(lunes, D.custodia);
