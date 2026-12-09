@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.6.1";
+  const APP_VERSION = "1.6.2";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -85,7 +85,7 @@
         cupoOrdinario: 23,
         cupoNavidad: 3,
         ventanaNavidad: { desde: "12-20", hasta: "01-07" },
-        prorrogaOrdinarios: "01-31",
+        prorrogaOrdinarios: "01-06",
         cuposPorAnio: {}
       },
       custodia: { base: null, cambios: [], excepciones: {}, dias: {}, reglasEscolares: {} },
