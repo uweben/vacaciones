@@ -61,6 +61,7 @@
         </div>
       </div>
       <p id="bolsasNota" class="bolsas-nota hidden"></p>
+      <button id="bolsasPortal" class="portal-btn hidden" type="button"></button>
       <div id="bolsas"></div>
     </section>
 
@@ -143,21 +144,14 @@
           <button id="exportIcsBtn" class="ghost-btn dark" type="button">Exportar a calendario (.ics)</button>
         </div>
       </div>
-      <section id="portalBox" class="card portal hidden">
-        <h3 id="portalTitulo" class="portal-title"></h3>
-        <ul id="portalLista" class="mini-list"></ul>
-        <div class="row-btns" style="margin-top:8px">
-          <button id="portalCopiar" class="ghost-btn dark" type="button">Copiar la lista</button>
-          <button id="portalTodos" class="primary-btn" type="button">Marcar todo como pedido</button>
-        </div>
-        <textarea id="portalTexto" class="hidden" rows="4" readonly></textarea>
-      </section>
+      <div class="portal-banner-slot" data-slot="periodos"></div>
       <p class="hint">Los días consecutivos con la misma bolsa y el mismo estado se agrupan. Cambia el estado cuando lo pidas o te lo aprueben en el portal.</p>
       <div id="periodosList" class="periodos"></div>
     </section>
 
     <section id="view-resumen" class="view" aria-label="Resumen anual">
       <div class="view-head"><h2>Resumen de <span class="yearSpan">2026</span></h2></div>
+      <div class="portal-banner-slot" data-slot="resumen"></div>
       <div id="resumenTarjetas" class="kpis"></div>
       <div class="tabla-wrap"><table id="resumenTabla" class="tabla"></table></div>
       <p class="hint">* Días laborables sin cole (vacaciones escolares y no lectivos). ** Días naturales sin niños. Cubrir: días sin cole, con niños y en los que trabajas.</p>
@@ -321,6 +315,24 @@
     <div class="modal-foot">
       <span class="spacer"></span>
       <button class="ghost-btn dark" type="button" data-cerrar-ninos>Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<div id="portalModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="portalModalTitle">
+  <div class="modal-card portal-card">
+    <div class="modal-head">
+      <h2 id="portalModalTitle">Pedir en el portal</h2>
+      <button class="modal-x" type="button" data-cerrar-portal aria-label="Cerrar">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">En el portal: <b>My vacations → New request</b>. Rellena una solicitud por cada tarjeta, en este orden (primero Standard y después Special, como exige RR. HH.). Si «Vacation days left» o «Vacation days» no coinciden con lo que indica la tarjeta, no guardes y revisa las fechas: alguna no cuadra con el portal.</p>
+      <div id="portalPasos"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="portalCopiarTodo" class="ghost-btn dark" type="button">Copiar todo como texto</button>
+      <span class="spacer"></span>
+      <button class="ghost-btn dark" type="button" data-cerrar-portal>Cerrar</button>
     </div>
   </div>
 </div>

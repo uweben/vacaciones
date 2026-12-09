@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.8.0";
+  const APP_VERSION = "1.9.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -1094,13 +1094,14 @@
     const c = UI.capas;
     const clases = ["v-" + UI.vista, "vf-" + c.vac];
     for (const k of ["ninos", "escolar", "festivos", "cubrir", "resumen"]) if (!c[k]) clases.push("sin-" + k);
-    const modalAbierto = !$("modal").classList.contains("hidden") || !$("ninosModal").classList.contains("hidden");
+    const modalAbierto = ["modal", "ninosModal", "portalModal"].some((id) => !$(id).classList.contains("hidden"));
     if (modalAbierto) clases.push("modal-open");
     document.body.className = clases.join(" ");
     $("capaVac").value = c.vac;
     document.querySelectorAll("[data-capa]").forEach((cb) => (cb.checked = !!c[cb.dataset.capa]));
     renderCabecera();
     renderBolsas();
+    renderBannersPortal();
     renderAvisos();
     renderHerramientas();
     if (UI.vista === "calendario") renderCalendario();
@@ -1566,48 +1567,113 @@
   function fechaPortal(s) {
     return s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4);
   }
-  function renderPortal(lista) {
+  /* ------------------------------------------------------------------------
+     Guía para pedir en el portal de RR. HH. (formulario «New vacation request»)
+     ------------------------------------------------------------------------ */
+  /** Solicitudes pendientes de pedir: un tramo seguido por bolsa y año, Standard antes que Special */
+  function solicitudesPorPedir() {
     const hoy = todayStr();
-    const porPedir = lista.filter((p) => p.estado === "plan" && p.fin >= hoy);
-    const box = $("portalBox");
-    if (!porPedir.length) {
-      box.classList.add("hidden");
+    const anios = new Set();
+    for (const [d, v] of Object.entries(ST.datos.vacaciones)) {
+      if (v.estado === "plan" && d >= hoy) anios.add(ST.motor.anioImputacion(d, v, ST.datos.config));
+    }
+    const out = [];
+    for (const anio of Array.from(anios).sort()) {
+      const lista = ST.motor.periodos(anio, ST.datos).filter((p) => p.estado === "plan" && p.fin >= hoy);
+      lista.sort((a, b) => (a.bolsa === b.bolsa ? (a.inicio < b.inicio ? -1 : 1) : a.bolsa === "ordinaria" ? -1 : 1));
+      const s = ST.motor.saldo(anio, ST.datos, hoy);
+      // «Vacation days left» del portal: cupo menos lo aprobado y lo pedido
+      const left = { ordinaria: s.ordinaria.cupo - s.ordinaria.aprobado - s.ordinaria.pendiente, navidad: s.navidad.cupo - s.navidad.aprobado - s.navidad.pendiente };
+      for (const p of lista) {
+        out.push({ p, anio, tipo: p.bolsa === "navidad" ? "Special" : "Standard", leftAntes: left[p.bolsa] });
+        left[p.bolsa] -= p.laborables;
+      }
+    }
+    return out;
+  }
+
+  function renderBannersPortal() {
+    const sol = solicitudesPorPedir();
+    const dias = sol.reduce((n, x) => n + x.p.laborables, 0);
+    const texto = sol.length ? plural(sol.length, "solicitud", "solicitudes") + " por pedir en el portal (" + plural(dias, "día", "días") + ")" : "";
+    document.querySelectorAll(".portal-banner-slot").forEach((slot) => {
+      slot.innerHTML = sol.length
+        ? '<div class="portal-banner"><span><b>' + texto + "</b><br>Te guío campo por campo con el formulario «New vacation request».</span>" +
+          '<button class="primary-btn" type="button" data-abrir-portal>Pedir en el portal</button></div>'
+        : "";
+    });
+    const b = $("bolsasPortal");
+    b.classList.toggle("hidden", !sol.length);
+    b.textContent = "Pedir en el portal: " + texto + " →";
+  }
+
+  function abrirGuiaPortal() {
+    pintarGuiaPortal();
+    $("portalModal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+  }
+  function cerrarGuiaPortal() {
+    $("portalModal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+  }
+  function pintarGuiaPortal() {
+    const sol = solicitudesPorPedir();
+    const cont = $("portalPasos");
+    if (!sol.length) {
+      cont.innerHTML = '<div class="empty">No te queda nada por pedir. ✓</div>';
+      $("portalCopiarTodo").classList.add("hidden");
       return;
     }
-    box.classList.remove("hidden");
-    const total = porPedir.reduce((n, p) => n + p.laborables, 0);
-    $("portalTitulo").textContent = "Por pedir en el portal: " + plural(porPedir.length, "solicitud", "solicitudes") + ", " + plural(total, "día", "días");
-    $("portalLista").innerHTML = porPedir.map((p, i) =>
-      "<li><span><b>" + (p.bolsa === "navidad" ? "Special" : "STD") + "</b> · del " + fechaPortal(p.inicio) + " al " + fechaPortal(p.fin) + " · " + plural(p.laborables, "día", "días") + "</span>" +
-      '<button class="ghost-btn dark small" type="button" data-pedido="' + i + '">Ya lo he pedido</button></li>').join("");
-    $("portalLista").querySelectorAll("[data-pedido]").forEach((b) => b.addEventListener("click", () => {
-      const p = porPedir[Number(b.dataset.pedido)];
-      cambiar(p.fechas.map((d) => ({ k: "set", p: ["vacaciones", d], v: Object.assign({}, ST.datos.vacaciones[d], { estado: "pendiente" }) })), "pedido " + p.inicio);
-      toast("Marcado como pedido: del " + fechaPortal(p.inicio) + " al " + fechaPortal(p.fin) + ".");
-    }));
-    $("portalTexto").value = porPedir.map((p) => (p.bolsa === "navidad" ? "Special" : "STD") + "\t" + fechaPortal(p.inicio) + "\t" + fechaPortal(p.fin) + "\t" + p.laborables).join("\n");
-    $("portalTodos").onclick = () => {
-      const ops = [];
-      for (const p of porPedir) for (const d of p.fechas) ops.push({ k: "set", p: ["vacaciones", d], v: Object.assign({}, ST.datos.vacaciones[d], { estado: "pendiente" }) });
-      cambiar(ops, "pedidos todos");
-      toast("Todas las solicitudes marcadas como pedidas.");
-    };
-    $("portalCopiar").onclick = async () => {
-      const texto = porPedir.map((p) => (p.bolsa === "navidad" ? "Special" : "STD") + ": del " + fechaPortal(p.inicio) + " al " + fechaPortal(p.fin) + " (" + plural(p.laborables, "día", "días") + ")").join("\n");
+    $("portalCopiarTodo").classList.remove("hidden");
+    const campo = (etiqueta, valor, copiable) =>
+      '<div class="pcampo"><span class="pet">' + etiqueta + '</span><span class="pval">' + valor + "</span>" +
+      (copiable ? '<button class="copiar" type="button" data-copiar="' + esc(copiable) + '" title="Copiar">Copiar</button>' : "") + "</div>";
+    cont.innerHTML = sol.map((x, i) => {
+      const p = x.p;
+      const fest = (ST.oficial && ST.oficial.festivos) || {};
+      const festDentro = [];
+      for (let d = p.inicio; d <= p.fin; d = addDays(d, 1)) if (fest[d] && dow(d) < 5) festDentro.push(fechaCorta(d) + " (" + fest[d].nombre + ")");
+      return '<article class="paso ' + (p.bolsa === "navidad" ? "nav" : "ord") + '">' +
+        '<header><b>Solicitud ' + (i + 1) + " de " + sol.length + "</b><span>" + (p.bolsa === "navidad" ? "★ Navidad " : "Ordinaria ") + x.anio + "</span></header>" +
+        campo("Type of Vacation", "<b>" + x.tipo + "</b>") +
+        campo("Vacation days left", "debería poner <b>" + x.leftAntes + "</b>") +
+        campo("Starting at", "<b>" + fechaPortal(p.inicio) + "</b>", fechaPortal(p.inicio)) +
+        campo("Ending at", "<b>" + fechaPortal(p.fin) + "</b>", fechaPortal(p.fin)) +
+        campo("Calendar", "<b>Madrid</b>") +
+        campo("Vacation days", "debería calcular <b>" + p.laborables + "</b>" + (festDentro.length ? " (no cuenta " + festDentro.join(", ") + " ni fines de semana)" : "")) +
+        campo("Approver", "el que te sale por defecto") +
+        (ST.datos.notas[p.inicio] ? '<div class="pnota">Nota: ' + esc(ST.datos.notas[p.inicio]) + "</div>" : "") +
+        '<div class="paso-pie"><span class="hint">Pulsa <b>Save</b> en el portal y después:</span><button class="primary-btn small" type="button" data-pedida="' + i + '">Ya la he guardado → marcar como pedida</button></div>' +
+        "</article>";
+    }).join("");
+    cont.querySelectorAll("[data-copiar]").forEach((b) => b.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText(texto);
+        await navigator.clipboard.writeText(b.dataset.copiar);
+        b.textContent = "✓ Copiado";
+        setTimeout(() => (b.textContent = "Copiar"), 1500);
+      } catch (e) {
+        toast("No se ha podido copiar; escríbelo a mano: " + b.dataset.copiar, "warn");
+      }
+    }));
+    cont.querySelectorAll("[data-pedida]").forEach((b) => b.addEventListener("click", () => {
+      const p = sol[Number(b.dataset.pedida)].p;
+      cambiar(p.fechas.map((d) => ({ k: "set", p: ["vacaciones", d], v: Object.assign({}, ST.datos.vacaciones[d], { estado: "pendiente" }) })), "pedido " + p.inicio);
+      toast("Marcada como pedida: del " + fechaPortal(p.inicio) + " al " + fechaPortal(p.fin) + ". Cuando te la aprueben, cámbiala a «Aprobado» en Periodos.");
+      pintarGuiaPortal();
+    }));
+    $("portalCopiarTodo").onclick = async () => {
+      const txt = sol.map((x, i) => "Solicitud " + (i + 1) + ": " + x.tipo + " · del " + fechaPortal(x.p.inicio) + " al " + fechaPortal(x.p.fin) + " · Madrid · " + plural(x.p.laborables, "día", "días")).join("\n");
+      try {
+        await navigator.clipboard.writeText(txt);
         toast("Lista copiada.");
       } catch (e) {
-        $("portalTexto").classList.remove("hidden");
-        $("portalTexto").select();
-        toast("Selecciónala y cópiala desde el cuadro.", "warn");
+        toast("No se ha podido copiar.", "warn");
       }
     };
   }
 
   function renderPeriodos() {
     const lista = ST.motor.periodos(UI.anio, ST.datos);
-    renderPortal(lista);
     const cont = $("periodosList");
     if (!lista.length) {
       cont.innerHTML = '<div class="empty">No hay vacaciones asignadas a ' + UI.anio + ".</div>";
@@ -2081,6 +2147,12 @@
       render();
     }));
 
+    // Guía del portal
+    document.addEventListener("click", (e) => { if (e.target.closest("[data-abrir-portal]")) abrirGuiaPortal(); });
+    $("bolsasPortal").addEventListener("click", abrirGuiaPortal);
+    document.querySelectorAll("[data-cerrar-portal]").forEach((b) => b.addEventListener("click", cerrarGuiaPortal));
+    $("portalModal").addEventListener("click", (e) => { if (e.target === $("portalModal")) cerrarGuiaPortal(); });
+
     // Hoja «Niños»
     document.querySelectorAll("[data-cerrar-ninos]").forEach((b) => b.addEventListener("click", cerrarNinos));
     $("ninosModal").addEventListener("click", (e) => { if (e.target === $("ninosModal")) cerrarNinos(); });
@@ -2167,6 +2239,7 @@
       }
       if (e.key === "Escape" && !$("modal").classList.contains("hidden")) cerrarFormulario();
       if (e.key === "Escape" && !$("ninosModal").classList.contains("hidden")) cerrarNinos();
+      if (e.key === "Escape" && !$("portalModal").classList.contains("hidden")) cerrarGuiaPortal();
     });
 
     $("exportIcsBtn").addEventListener("click", exportarIcs);
