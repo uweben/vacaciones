@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.0.0";
+  const APP_VERSION = "1.1.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -872,9 +872,13 @@
 
   function renderDetalle() {
     const el = $("dayDetail");
+    const btn = $("dayAction");
     const s = UI.sel;
+    btn.classList.add("hidden");
     if (!s) {
-      el.innerHTML = UI.tool === "ver" ? "Toca un día para ver sus detalles. Para marcar vacaciones, elige antes una acción en «Al tocar un día»." : "Acción activa: <b>" + esc(document.querySelector('.tool[data-tool="' + UI.tool + '"]').textContent.trim()) + "</b>. Toca un día del calendario.";
+      el.innerHTML = UI.tool === "ver"
+        ? "<b>Toca o señala un día para ver sus detalles.</b><div class='tags'>Para planificar vacaciones usa «＋ Añadir vacaciones».</div>"
+        : "<b>Marcado rápido: " + esc(document.querySelector('.tool[data-tool="' + UI.tool + '"]').textContent.trim()) + "</b><div class='tags'>Toca un día del calendario" + (UI.rango ? " (primero el inicio y después el final)" : "") + ".</div>";
       return;
     }
     const M = ST.motor, D = ST.datos;
@@ -892,7 +896,212 @@
       const anioI = M.anioImputacion(s, v, D.config);
       tags.push('<span class="tag ' + (v.bolsa === "navidad" ? "n" : "o") + '">Vacaciones ' + BOLSAS[v.bolsa] + " de " + anioI + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
     } else if (M.esLaborable(s)) tags.push('<span class="tag">Laborable</span>');
-    el.innerHTML = "<b>" + cap(fechaLarga(s)) + "</b><br>" + tags.join(" ");
+    el.innerHTML = "<b>" + cap(fechaLarga(s)) + "</b><div class='tags'>" + tags.join(" ") + "</div>";
+    if (v) {
+      btn.textContent = "Editar periodo";
+      btn.dataset.accion = "editar";
+      btn.classList.remove("hidden");
+    } else if (M.esLaborable(s)) {
+      btn.textContent = "＋ Vacaciones desde aquí";
+      btn.dataset.accion = "nuevo";
+      btn.classList.remove("hidden");
+    }
+    btn.dataset.d = s;
+  }
+
+  function periodoDe(s) {
+    const v = ST.datos.vacaciones[s];
+    if (!v) return null;
+    const anio = ST.motor.anioImputacion(s, v, ST.datos.config);
+    return ST.motor.periodos(anio, ST.datos).find((p) => p.fechas.includes(s)) || null;
+  }
+
+  /* ------------------------------------------------------------------------
+     Formulario de vacaciones (añadir y editar periodos)
+     ------------------------------------------------------------------------ */
+  const FORM = { original: null };
+
+  function siguienteLaborable(s) {
+    let d = s;
+    for (let i = 0; i < 30 && !ST.motor.esLaborable(d); i++) d = addDays(d, 1);
+    return d;
+  }
+
+  function abrirFormulario(o) {
+    o = o || {};
+    FORM.original = o.periodo || null;
+    const p = FORM.original;
+    $("modalTitle").textContent = p ? "Editar periodo" : "Añadir vacaciones";
+    const desde = o.desde || (p && p.inicio) || siguienteLaborable(addDays(todayStr(), 1));
+    $("fDesde").value = desde;
+    $("fHasta").value = o.hasta || (p && p.fin) || desde;
+    $("fBolsa").value = o.bolsa || (p ? p.bolsa : "auto");
+    $("fEstado").value = o.estado || (p ? p.estado : UI.estadoDefecto);
+    $("fNota").value = p ? ST.datos.notas[p.inicio] || "" : "";
+    $("fBorrar").classList.add("hidden");
+    $("fBorrar").classList.toggle("hidden", !p);
+    $("fBorrar").textContent = "Quitar periodo";
+    $("fBorrar").dataset.confirmar = "";
+    $("modal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    actualizarPreview();
+    if (!esMovil()) setTimeout(() => $("fDesde").focus(), 50);
+  }
+  function cerrarFormulario() {
+    $("modal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+    FORM.original = null;
+  }
+
+  /** Calcula qué días se gastarían, de qué bolsa y cómo quedan los saldos. */
+  function calcularPlan() {
+    const desde = $("fDesde").value, hasta = $("fHasta").value, modo = $("fBolsa").value;
+    const r = { ok: false, dias: [], saltados: [], fuera: [], errores: [], libres: {}, antes: {} };
+    if (!desde || !hasta) { r.errores.push("Elige la fecha de inicio y la de fin."); return r; }
+    if (hasta < desde) { r.errores.push("La fecha final es anterior a la inicial."); return r; }
+    if (diffDays(desde, hasta) > 200) { r.errores.push("El rango es demasiado largo (máximo 200 días)."); return r; }
+    const M = ST.motor;
+    const hoy = todayStr();
+    const origen = FORM.original ? FORM.original.fechas : [];
+    const base = aplicarOps(ST.datos, origen.map((d) => ({ k: "del", p: ["vacaciones", d] })));
+    r.base = base;
+    const clave = (bolsa, anio) => {
+      const k = bolsa + "|" + anio;
+      if (!(k in r.libres)) {
+        r.libres[k] = M.saldo(anio, base, hoy)[bolsa].disponibles;
+        r.antes[k] = r.libres[k];
+      }
+      return k;
+    };
+    for (let d = desde; d <= hasta; d = addDays(d, 1)) {
+      if (!M.esLaborable(d)) { r.saltados.push(d); continue; }
+      const anioNav = M.anioNavidad(d, base.config);
+      let bolsa = "ordinaria", anio = yearOf(d);
+      if (modo === "navidad") {
+        if (anioNav === null) { r.fuera.push(d); continue; }
+        bolsa = "navidad"; anio = anioNav;
+      } else if (modo === "auto") {
+        const ko = clave("ordinaria", yearOf(d));
+        if (r.libres[ko] <= 0 && anioNav !== null && r.libres[clave("navidad", anioNav)] > 0) {
+          bolsa = "navidad"; anio = anioNav;
+        }
+      }
+      r.libres[clave(bolsa, anio)]--;
+      r.dias.push({ d, bolsa, anio, previo: base.vacaciones[d] || null });
+    }
+    if (!r.dias.length) {
+      r.errores.push(r.fuera.length ? "Ningún día del rango cae dentro de la ventana de Navidad." : "En ese rango no hay días laborables: no gastas vacaciones.");
+    }
+    r.ok = r.dias.length > 0;
+    return r;
+  }
+
+  function actualizarPreview() {
+    const r = calcularPlan();
+    const box = $("fPreview");
+    $("fGuardar").disabled = !r.ok;
+    if (!r.ok) {
+      box.innerHTML = '<span class="err">' + r.errores.map(esc).join(" ") + "</span>";
+      return;
+    }
+    const fest = (ST.oficial && ST.oficial.festivos) || {};
+    const hoy = todayStr();
+    const nOrd = r.dias.filter((x) => x.bolsa === "ordinaria").length;
+    const nNav = r.dias.length - nOrd;
+    const partes = [];
+    if (nOrd) partes.push(nOrd + " de la bolsa ordinaria");
+    if (nNav) partes.push(nNav + " de la bolsa de Navidad");
+    let html = '<div class="big">' + plural(r.dias.length, "día de vacaciones", "días de vacaciones") + "</div>";
+    html += "<div>" + partes.join(" y ") + ".</div>";
+
+    // Descanso total: se alarga con los fines de semana y festivos que lo rodean
+    let a = r.dias[0].d, b = r.dias[r.dias.length - 1].d;
+    const libre = (x) => !ST.motor.esLaborable(x) || !!r.base.vacaciones[x];
+    while (libre(addDays(a, -1)) && diffDays(addDays(a, -1), r.dias[0].d) < 40) a = addDays(a, -1);
+    while (libre(addDays(b, 1)) && diffDays(r.dias[r.dias.length - 1].d, addDays(b, 1)) < 40) b = addDays(b, 1);
+    const total = diffDays(a, b) + 1;
+    html += "<div>Descansas <b>" + plural(total, "día seguido", "días seguidos") + "</b>: del " + rangoTexto(a, b) + (a < r.dias[0].d && r.base.vacaciones[addDays(r.dias[0].d, -1)] || b > r.dias[r.dias.length - 1].d && r.base.vacaciones[addDays(r.dias[r.dias.length - 1].d, 1)] ? ", sumando las vacaciones que ya tienes al lado" : "") + ".</div>";
+
+    const li = [];
+    const festEnRango = r.saltados.filter((d) => fest[d]);
+    const findes = r.saltados.length - festEnRango.length;
+    if (r.saltados.length) {
+      li.push("No gastan días: " + (festEnRango.length ? festEnRango.map((d) => fechaCorta(d) + " (" + esc(fest[d].nombre) + ")").join(", ") + (findes ? " y " : "") : "") + (findes ? plural(findes, "día de fin de semana", "días de fin de semana") : "") + ".");
+    }
+    for (const k of Object.keys(r.libres)) {
+      const [bolsa, anio] = k.split("|");
+      const usados = r.antes[k] - r.libres[k];
+      if (!usados) continue;
+      const queda = r.libres[k];
+      const nombre = bolsa === "navidad" ? "Navidad" : "Ordinaria";
+      li.push(nombre + " " + anio + ": tenías " + r.antes[k] + (r.antes[k] === 1 ? " libre" : " libres") + " y te " + (queda === 1 ? "quedará " : "quedarán ") + '<span class="' + (queda < 0 ? "bad" : "ok") + '">' + queda + "</span>" + (queda < 0 ? " (te pasas del cupo)" : "") + ".");
+    }
+    const aniosNav = Array.from(new Set(r.dias.filter((x) => x.bolsa === "navidad").map((x) => x.anio)));
+    for (const anio of aniosNav) {
+      const ko = "ordinaria|" + anio;
+      const libresOrd = ko in r.libres ? r.libres[ko] : ST.motor.saldo(anio, r.base, hoy).ordinaria.disponibles;
+      if (libresOrd > 0) li.push('<span class="warn">Norma de RR. HH.: los días de Navidad van después de los ordinarios, y te ' + (libresOrd === 1 ? "queda 1 ordinario" : "quedan " + libresOrd + " ordinarios") + " de " + anio + ".</span>");
+    }
+    if (r.fuera.length) li.push('<span class="warn">' + plural(r.fuera.length, "día queda", "días quedan") + " fuera de la ventana de Navidad y no se añade" + (r.fuera.length === 1 ? "" : "n") + ".</span>");
+    const previos = r.dias.filter((x) => x.previo).length;
+    if (previos && !FORM.original) li.push(plural(previos, "día ya estaba marcado y se actualizará", "días ya estaban marcados y se actualizarán") + ".");
+    const pasados = r.dias.filter((x) => x.d <= hoy).length;
+    if (pasados) li.push(plural(pasados, "día ya ha pasado y contará", "días ya han pasado y contarán") + " como disfrutado" + (pasados === 1 ? "" : "s") + ".");
+    if (li.length) html += "<ul>" + li.map((x) => "<li>" + x + "</li>").join("") + "</ul>";
+
+    const chips = [];
+    const sem = resumenSemanas(a, b);
+    if (sem) chips.push('<span class="' + sem.cls + '">' + sem.texto + "</span>");
+    const cole = diasSinCole(a, b);
+    if (cole) chips.push('<span class="s">' + plural(cole, "día sin cole", "días sin cole") + "</span>");
+    if (chips.length) html += '<div class="chips">' + chips.join("") + "</div>";
+    box.innerHTML = html;
+  }
+
+  function guardarFormulario() {
+    const r = calcularPlan();
+    if (!r.ok) return;
+    const estado = $("fEstado").value;
+    const nota = $("fNota").value.trim();
+    const nuevas = new Set(r.dias.map((x) => x.d));
+    const ops = [];
+    const orig = FORM.original;
+    if (orig) {
+      for (const d of orig.fechas) if (!nuevas.has(d)) ops.push({ k: "del", p: ["vacaciones", d] });
+      if (ST.datos.notas[orig.inicio] && orig.inicio !== r.dias[0].d) ops.push({ k: "del", p: ["notas", orig.inicio] });
+    }
+    for (const x of r.dias) ops.push({ k: "set", p: ["vacaciones", x.d], v: { bolsa: x.bolsa, anio: x.anio, estado } });
+    const inicio = r.dias[0].d;
+    if (nota) ops.push({ k: "set", p: ["notas", inicio], v: nota });
+    else if (ST.datos.notas[inicio]) ops.push({ k: "del", p: ["notas", inicio] });
+    const fin = r.dias[r.dias.length - 1].d;
+    cambiar(ops, (orig ? "edita " : "añade ") + inicio + (fin !== inicio ? " a " + fin : ""));
+    cerrarFormulario();
+    const anio = r.dias[0].anio;
+    const s = ST.motor.saldo(anio, ST.datos, todayStr());
+    toast((orig ? "Periodo actualizado" : "Vacaciones añadidas") + ": " + rangoTexto(inicio, fin) + ", " + plural(r.dias.length, "día", "días") + ". Te " + (s.ordinaria.disponibles === 1 ? "queda 1 día ordinario" : "quedan " + s.ordinaria.disponibles + " días ordinarios") + " y " + s.navidad.disponibles + " de Navidad en " + anio + ".", s.ordinaria.disponibles < 0 || s.navidad.disponibles < 0 ? "warn" : "");
+    UI.sel = inicio;
+    if (yearOf(inicio) !== UI.anio && UI.vista === "calendario") {
+      UI.anio = yearOf(inicio);
+      UI.mes = parse(inicio).getUTCMonth();
+      render();
+    }
+  }
+
+  function borrarDesdeFormulario() {
+    const btn = $("fBorrar");
+    const p = FORM.original;
+    if (!p) return;
+    if (btn.dataset.confirmar !== "1") {
+      btn.dataset.confirmar = "1";
+      btn.textContent = "¿Seguro? Pulsa otra vez";
+      return;
+    }
+    const ops = p.fechas.map((d) => ({ k: "del", p: ["vacaciones", d] }));
+    if (ST.datos.notas[p.inicio]) ops.push({ k: "del", p: ["notas", p.inicio] });
+    cambiar(ops, "quita periodo " + p.inicio);
+    cerrarFormulario();
+    toast("Periodo quitado: " + rangoTexto(p.inicio, p.fin) + ".");
   }
   let _idxCache = null, _idxRef = null;
   function indexarOficialCache() {
@@ -949,6 +1158,7 @@
         '<select data-estado="' + i + '" aria-label="Estado en RR. HH.">' +
         Object.keys(ESTADOS).map((k) => '<option value="' + k + '"' + (k === p.estado ? " selected" : "") + ">" + ESTADOS[k] + "</option>").join("") +
         "</select>" +
+        '<button class="ghost-btn dark" type="button" data-editar="' + i + '">Editar</button>' +
         '<button class="link-btn" type="button" data-borrar="' + i + '">Quitar</button>' +
         "</div>" +
         '<div class="periodo-note"><input type="text" data-nota="' + i + '" placeholder="Nota (destino, reservas…)" value="' + esc(nota) + '"></div>' +
@@ -962,6 +1172,9 @@
         cambiar(ops, "estado " + p.inicio + " → " + sel.value);
         toast("Periodo " + rangoTexto(p.inicio, p.fin) + ": " + ESTADOS[sel.value] + ".");
       });
+    });
+    cont.querySelectorAll("[data-editar]").forEach((btn) => {
+      btn.addEventListener("click", () => abrirFormulario({ periodo: lista[Number(btn.dataset.editar)] }));
     });
     cont.querySelectorAll("[data-borrar]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1021,7 +1234,7 @@
         '<div class="puente-head"><b>' + esc(nombres.join(" + ") || "Puente") + '</b><span class="ratio">' + p.total + " días por " + p.gasto + "</span></div>" +
         '<div class="puente-body">Pides <b>' + p.dias.map((d) => fechaCorta(d)).join(", ") + "</b> y descansas del " + rangoTexto(p.inicio, p.fin) + ".</div>" +
         '<div class="puente-tags">' + tags.join("") + "</div>" +
-        (pasado || asignados === p.dias.length ? "" : '<button class="primary-btn small" type="button" data-puente="' + i + '">Añadir como ' + (UI.estadoDefecto === "plan" ? "planificado" : ESTADOS[UI.estadoDefecto].toLowerCase()) + "</button>") +
+        (pasado || asignados === p.dias.length ? "" : '<button class="primary-btn small" type="button" data-puente="' + i + '">Planificar este puente</button>') +
         "</div>";
     }).join("") + (lista.length ? "" : '<div class="empty">No quedan puentes por delante en ' + UI.anio + ".</div>") + (pie ? '<div class="puentes-pie">' + pie + "</div>" : "");
     const tg = $("togglePasados");
@@ -1029,17 +1242,7 @@
     cont.querySelectorAll("[data-puente]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const p = lista[Number(btn.dataset.puente)];
-        const ops = [];
-        for (const d of p.dias) {
-          if (ST.datos.vacaciones[d]) continue;
-          const anioNav = ST.motor.anioNavidad(d, ST.datos.config);
-          const s = ST.motor.saldo(yearOf(d), ST.datos, hoy);
-          const usarNavidad = anioNav !== null && s.ordinaria.disponibles <= 0;
-          ops.push({ k: "set", p: ["vacaciones", d], v: { bolsa: usarNavidad ? "navidad" : "ordinaria", anio: usarNavidad ? anioNav : yearOf(d), estado: UI.estadoDefecto } });
-        }
-        cambiar(ops, "puente " + p.dias[0]);
-        const extra = avisosTrasCambio([yearOf(p.dias[0])]);
-        toast("Puente añadido: " + p.dias.map((d) => fechaCorta(d)).join(", ") + ". " + extra.join(" "), extra.length ? "warn" : "");
+        abrirFormulario({ desde: p.dias[0], hasta: p.dias[p.dias.length - 1], bolsa: "auto" });
       });
     });
   }
@@ -1216,6 +1419,36 @@
       x0 = null;
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) mover(dx < 0 ? 1 : -1);
     }, { passive: true });
+
+    // Formulario de vacaciones
+    const nuevo = () => {
+      const s = UI.sel && !ST.datos.vacaciones[UI.sel] && UI.sel > todayStr() ? siguienteLaborable(UI.sel) : null;
+      abrirFormulario(s ? { desde: s, hasta: s } : {});
+    };
+    $("addBtn").addEventListener("click", nuevo);
+    $("addBtn2").addEventListener("click", nuevo);
+    $("fab").addEventListener("click", nuevo);
+    $("dayAction").addEventListener("click", (e) => {
+      const b = e.currentTarget;
+      if (b.dataset.accion === "editar") {
+        const p = periodoDe(b.dataset.d);
+        if (p) abrirFormulario({ periodo: p });
+      } else abrirFormulario({ desde: b.dataset.d, hasta: b.dataset.d });
+    });
+    $("fDesde").addEventListener("change", () => {
+      if ($("fHasta").value < $("fDesde").value) $("fHasta").value = $("fDesde").value;
+      actualizarPreview();
+    });
+    ["fHasta", "fBolsa", "fEstado"].forEach((id) => $(id).addEventListener("change", actualizarPreview));
+    $("fHasta").addEventListener("input", actualizarPreview);
+    $("fGuardar").addEventListener("click", guardarFormulario);
+    $("fCancelar").addEventListener("click", cerrarFormulario);
+    $("modalClose").addEventListener("click", cerrarFormulario);
+    $("fBorrar").addEventListener("click", borrarDesdeFormulario);
+    $("modal").addEventListener("click", (e) => { if (e.target === $("modal")) cerrarFormulario(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !$("modal").classList.contains("hidden")) cerrarFormulario();
+    });
 
     $("exportIcsBtn").addEventListener("click", exportarIcs);
     $("syncChip").addEventListener("click", () => {

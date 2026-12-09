@@ -31,6 +31,7 @@
     <span id="periodLabel" class="period-label">2026</span>
     <button id="nextBtn" class="icon-btn" type="button" aria-label="Siguiente">›</button>
     <button id="todayBtn" class="ghost-btn" type="button">Hoy</button>
+    <button id="addBtn" class="add-btn" type="button">＋ Añadir vacaciones</button>
   </div>
   <nav class="tabs" aria-label="Secciones">
     <button class="tab active" data-view="calendario" type="button"><span class="tab-ico">▦</span><span>Calendario</span></button>
@@ -59,7 +60,7 @@
     </section>
 
     <section class="card tools-card" aria-labelledby="toolsTitle">
-      <h2 id="toolsTitle" class="card-title">Al tocar un día</h2>
+      <h2 id="toolsTitle" class="card-title">Marcado rápido en el calendario</h2>
       <div id="tools" class="tools" role="radiogroup" aria-label="Acción al tocar un día">
         <button class="tool active" data-tool="ver" type="button" role="radio" aria-checked="true"><i class="sw sw-ver"></i>Consultar</button>
         <button class="tool" data-tool="ordinaria" type="button" role="radio" aria-checked="false"><i class="sw sw-ord"></i>Ordinaria</button>
@@ -100,14 +101,20 @@
   <main class="main">
 
     <section id="view-calendario" class="view active" aria-label="Calendario">
-      <div id="dayDetail" class="day-detail">Toca un día para ver sus detalles.</div>
+      <div class="day-detail">
+        <div id="dayDetail" class="day-detail-info">Toca un día para ver sus detalles.</div>
+        <button id="dayAction" class="primary-btn small hidden" type="button"></button>
+      </div>
       <div id="calendarGrid" class="calendar-grid"></div>
     </section>
 
     <section id="view-periodos" class="view" aria-label="Periodos">
       <div class="view-head">
         <h2>Periodos de <span class="yearSpan">2026</span></h2>
-        <button id="exportIcsBtn" class="ghost-btn dark" type="button">Exportar a calendario (.ics)</button>
+        <div class="row-btns">
+          <button id="addBtn2" class="primary-btn" type="button">＋ Añadir vacaciones</button>
+          <button id="exportIcsBtn" class="ghost-btn dark" type="button">Exportar a calendario (.ics)</button>
+        </div>
       </div>
       <p class="hint">Los días consecutivos con la misma bolsa y el mismo estado se agrupan. Cambia el estado cuando lo pidas o te lo aprueben en el portal.</p>
       <div id="periodosList" class="periodos"></div>
@@ -184,6 +191,45 @@
     </section>
 
   </main>
+</div>
+
+<button id="fab" class="fab" type="button" aria-label="Añadir vacaciones">＋</button>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="modalTitle">Añadir vacaciones</h2>
+      <button id="modalClose" class="modal-x" type="button" aria-label="Cerrar">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="row-inputs">
+        <label class="field">Desde<input id="fDesde" type="date"></label>
+        <label class="field">Hasta<input id="fHasta" type="date"></label>
+      </div>
+      <label class="field">Bolsa
+        <select id="fBolsa">
+          <option value="auto">Automática: primero ordinaria y, si se agota, Navidad</option>
+          <option value="ordinaria">Ordinaria (STD)</option>
+          <option value="navidad">Navidad (Special)</option>
+        </select>
+      </label>
+      <label class="field">Estado en RR. HH.
+        <select id="fEstado">
+          <option value="plan">Planificado (aún sin pedir)</option>
+          <option value="pendiente">Pedido (pendiente de aprobar)</option>
+          <option value="aprobado">Aprobado</option>
+        </select>
+      </label>
+      <label class="field">Nota<input id="fNota" type="text" placeholder="Destino, reservas, con quién…"></label>
+      <div id="fPreview" class="preview"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="fBorrar" class="ghost-btn dark danger hidden" type="button">Quitar periodo</button>
+      <span class="spacer"></span>
+      <button id="fCancelar" class="ghost-btn dark" type="button">Cancelar</button>
+      <button id="fGuardar" class="primary-btn" type="button">Guardar</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
