@@ -1,0 +1,6 @@
+# Leyes de la robótica de V.B.A.: /humans.txt
+# Vacaciones: aplicación personal. No hay nada que indexar.
+
+User-agent: *
+Disallow: /
+Allow: /humans.txt

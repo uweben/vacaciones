@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#16213a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Vacaciones">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Vacaciones</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="author" type="text/plain" href="humans.txt">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <img src="icons/icon.svg" alt="" width="28" height="28">
+    <div>
+      <div class="brand-title">Vacaciones</div>
+      <button id="syncChip" class="sync-chip" type="button" title="Estado de la sincronización con GitHub">Sin conectar</button>
+    </div>
+  </div>
+  <div class="year-nav">
+    <button id="prevBtn" class="icon-btn" type="button" aria-label="Anterior">‹</button>
+    <span id="periodLabel" class="period-label">2026</span>
+    <button id="nextBtn" class="icon-btn" type="button" aria-label="Siguiente">›</button>
+    <button id="todayBtn" class="ghost-btn" type="button">Hoy</button>
+  </div>
+  <nav class="tabs" aria-label="Secciones">
+    <button class="tab active" data-view="calendario" type="button"><span class="tab-ico">▦</span><span>Calendario</span></button>
+    <button class="tab" data-view="periodos" type="button"><span class="tab-ico">☰</span><span>Periodos</span></button>
+    <button class="tab" data-view="puentes" type="button"><span class="tab-ico">⌒</span><span>Puentes</span></button>
+    <button class="tab" data-view="ajustes" type="button"><span class="tab-ico">⚙</span><span>Ajustes</span></button>
+  </nav>
+</header>
+
+<div id="setupBanner" class="setup-banner hidden">
+  <span>Los cambios solo se guardan en este dispositivo. Conecta GitHub para tenerlos en el móvil y en el ordenador.</span>
+  <button id="setupBannerBtn" class="primary-btn small" type="button">Conectar</button>
+</div>
+
+<div class="layout">
+
+  <aside class="sidebar">
+    <section class="card" aria-labelledby="bolsasTitle">
+      <h2 id="bolsasTitle" class="card-title">Bolsas <span id="bolsasYear">2026</span></h2>
+      <div id="bolsas"></div>
+    </section>
+
+    <section id="alertasCard" class="card hidden" aria-labelledby="alertasTitle">
+      <h2 id="alertasTitle" class="card-title">Avisos</h2>
+      <ul id="alertas" class="alert-list"></ul>
+    </section>
+
+    <section class="card tools-card" aria-labelledby="toolsTitle">
+      <h2 id="toolsTitle" class="card-title">Al tocar un día</h2>
+      <div id="tools" class="tools" role="radiogroup" aria-label="Acción al tocar un día">
+        <button class="tool active" data-tool="ver" type="button" role="radio" aria-checked="true"><i class="sw sw-ver"></i>Consultar</button>
+        <button class="tool" data-tool="ordinaria" type="button" role="radio" aria-checked="false"><i class="sw sw-ord"></i>Ordinaria</button>
+        <button class="tool" data-tool="navidad" type="button" role="radio" aria-checked="false"><i class="sw sw-nav"></i>Navidad</button>
+        <button class="tool" data-tool="quitar" type="button" role="radio" aria-checked="false"><i class="sw sw-del"></i>Quitar</button>
+        <button class="tool" data-tool="semana" type="button" role="radio" aria-checked="false"><i class="sw sw-sem"></i>Semana niños</button>
+      </div>
+      <div class="tool-options">
+        <label class="check"><input type="checkbox" id="rangeMode"> Por rango (toca inicio y fin)</label>
+        <label class="field-inline">Estado al añadir
+          <select id="defaultEstado">
+            <option value="plan">Planificado (sin pedir)</option>
+            <option value="pendiente">Pedido (pendiente)</option>
+            <option value="aprobado">Aprobado</option>
+          </select>
+        </label>
+      </div>
+      <p id="rangeHint" class="hint hidden"></p>
+    </section>
+
+    <details class="card legend-card" open>
+      <summary class="card-title">Leyenda</summary>
+      <ul class="legend">
+        <li><span class="lg lg-yellow"></span>Semana sin niños</li>
+        <li><span class="lg lg-hol">F</span>Festivo en Madrid</li>
+        <li><span class="lg lg-ord"></span>Ordinaria aprobada</li>
+        <li><span class="lg lg-ord lg-pend"></span>Ordinaria pedida (pendiente)</li>
+        <li><span class="lg lg-ord lg-plan"></span>Ordinaria planificada (sin pedir)</li>
+        <li><span class="lg lg-nav"></span>Navidad (Special)</li>
+        <li><span class="lg lg-school-vac"></span>Vacaciones escolares</li>
+        <li><span class="lg lg-school-nl"></span>Día no lectivo</li>
+        <li><span class="lg lg-school-pend"></span>Escolar por confirmar</li>
+        <li><span class="lg lg-exc"></span>Semana cambiada a mano</li>
+      </ul>
+    </details>
+  </aside>
+
+  <main class="main">
+
+    <section id="view-calendario" class="view active" aria-label="Calendario">
+      <div id="dayDetail" class="day-detail">Toca un día para ver sus detalles.</div>
+      <div id="calendarGrid" class="calendar-grid"></div>
+    </section>
+
+    <section id="view-periodos" class="view" aria-label="Periodos">
+      <div class="view-head">
+        <h2>Periodos de <span class="yearSpan">2026</span></h2>
+        <button id="exportIcsBtn" class="ghost-btn dark" type="button">Exportar a calendario (.ics)</button>
+      </div>
+      <p class="hint">Los días consecutivos con la misma bolsa y el mismo estado se agrupan. Cambia el estado cuando lo pidas o te lo aprueben en el portal.</p>
+      <div id="periodosList" class="periodos"></div>
+    </section>
+
+    <section id="view-puentes" class="view" aria-label="Puentes">
+      <div class="view-head">
+        <h2>Puentes de <span class="yearSpan">2026</span></h2>
+      </div>
+      <p class="hint">Huecos laborables entre festivos y fines de semana, ordenados por rendimiento: días libres seguidos por cada día de vacaciones que gastas.</p>
+      <div id="puentesList" class="puentes"></div>
+    </section>
+
+    <section id="view-ajustes" class="view" aria-label="Ajustes">
+      <div class="settings-grid">
+
+        <section class="card">
+          <h2 class="card-title">Conexión con GitHub</h2>
+          <p class="hint">Tus datos se guardan en tu repositorio privado. El token se queda solo en este dispositivo.</p>
+          <label class="field">Usuario de GitHub<input id="cfgOwner" type="text" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Repositorio de datos (privado)<input id="cfgRepo" type="text" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Token de acceso<input id="cfgToken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
+          <div class="row-btns">
+            <button id="saveConnBtn" class="primary-btn" type="button">Guardar y conectar</button>
+            <button id="pullBtn" class="ghost-btn dark" type="button">Descargar ahora</button>
+            <button id="forgetTokenBtn" class="ghost-btn dark danger" type="button">Olvidar token</button>
+          </div>
+          <p id="connInfo" class="hint"></p>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Semanas sin niños</h2>
+          <p class="hint">Prioridad: primero el cambio de una semana suelta, después el cambio de alternancia desde una fecha y por último la alternancia estándar.</p>
+          <div id="custodiaBase" class="info-box"></div>
+          <h3 class="sub-title">Cambiar la alternancia desde una fecha</h3>
+          <div class="row-inputs">
+            <input id="cambioFecha" type="date" aria-label="Fecha del cambio">
+            <select id="cambioEstado" aria-label="Cómo empieza">
+              <option value="true">Esa semana SIN niños</option>
+              <option value="false">Esa semana CON niños</option>
+            </select>
+            <button id="addCambioBtn" class="primary-btn small" type="button">Añadir</button>
+          </div>
+          <ul id="cambiosList" class="mini-list"></ul>
+          <h3 class="sub-title">Semanas cambiadas a mano</h3>
+          <p class="hint">Se cambian desde el calendario con la acción «Semana niños».</p>
+          <ul id="excepcionesList" class="mini-list"></ul>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Días de vacaciones</h2>
+          <label class="field">Días ordinarios al año<input id="cfgCupoOrd" type="number" min="0" max="60"></label>
+          <label class="field">Días de Navidad al año<input id="cfgCupoNav" type="number" min="0" max="10"></label>
+          <div class="row-inputs">
+            <label class="field">Ventana de Navidad desde (MM-DD)<input id="cfgNavDesde" type="text" maxlength="5"></label>
+            <label class="field">hasta (MM-DD)<input id="cfgNavHasta" type="text" maxlength="5"></label>
+          </div>
+          <p class="hint">Los días de Navidad que caen en enero cuentan para el año anterior (la campaña empieza el 20 de diciembre).</p>
+          <button id="saveCuposBtn" class="primary-btn" type="button">Guardar</button>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Calendario oficial</h2>
+          <div id="oficialInfo" class="hint"></div>
+          <h3 class="sub-title">Copia de seguridad</h3>
+          <div class="row-btns">
+            <button id="exportJsonBtn" class="ghost-btn dark" type="button">Descargar mis datos</button>
+            <label class="ghost-btn dark file-btn">Importar datos<input id="importJson" type="file" accept=".json,application/json"></label>
+          </div>
+          <p class="hint">Además, cada cambio queda guardado en el historial de tu repositorio privado.</p>
+        </section>
+
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

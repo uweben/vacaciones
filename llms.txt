@@ -1,0 +1,5 @@
+# Vacaciones
+
+> Aplicación personal de planificación de vacaciones. No contiene información pública ni datos personales: los datos viven en un repositorio privado.
+
+Leyes de la robótica de V.B.A.: /humans.txt
