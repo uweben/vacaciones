@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.5.2";
+  const APP_VERSION = "1.6.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -505,6 +505,7 @@
     rango: false,
     rangoInicio: null,
     estadoDefecto: uiGuardada.estadoDefecto || "plan",
+    capas: Object.assign({ vac: "todas", ninos: true, escolar: true, festivos: true, cubrir: true, resumen: true }, uiGuardada.capas || {}),
     sel: null,
     verPasados: false
   };
@@ -989,7 +990,14 @@
      6. Pintado
      ------------------------------------------------------------------------ */
   function render() {
-    document.body.className = "v-" + UI.vista;
+    const c = UI.capas;
+    const clases = ["v-" + UI.vista, "vf-" + c.vac];
+    for (const k of ["ninos", "escolar", "festivos", "cubrir", "resumen"]) if (!c[k]) clases.push("sin-" + k);
+    const modalAbierto = !$("modal").classList.contains("hidden") || !$("ninosModal").classList.contains("hidden");
+    if (modalAbierto) clases.push("modal-open");
+    document.body.className = clases.join(" ");
+    $("capaVac").value = c.vac;
+    document.querySelectorAll("[data-capa]").forEach((cb) => (cb.checked = !!c[cb.dataset.capa]));
     renderCabecera();
     renderBolsas();
     renderAvisos();
@@ -1909,7 +1917,7 @@
     });
     $("defaultEstado").addEventListener("change", (e) => {
       UI.estadoDefecto = e.target.value;
-      guardarLS(LS.ui, { estadoDefecto: UI.estadoDefecto });
+      guardarLS(LS.ui, { estadoDefecto: UI.estadoDefecto, capas: UI.capas });
     });
     $("calendarGrid").addEventListener("click", (e) => {
       const b = e.target.closest(".day[data-d]");
@@ -1936,6 +1944,18 @@
       x0 = null;
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) mover(dx < 0 ? 1 : -1);
     }, { passive: true });
+
+    // Capas del calendario (se recuerdan en cada dispositivo)
+    $("capaVac").addEventListener("change", (e) => {
+      UI.capas.vac = e.target.value;
+      guardarLS(LS.ui, { estadoDefecto: UI.estadoDefecto, capas: UI.capas });
+      render();
+    });
+    document.querySelectorAll("[data-capa]").forEach((cb) => cb.addEventListener("change", () => {
+      UI.capas[cb.dataset.capa] = cb.checked;
+      guardarLS(LS.ui, { estadoDefecto: UI.estadoDefecto, capas: UI.capas });
+      render();
+    }));
 
     // Hoja «Niños»
     document.querySelectorAll("[data-cerrar-ninos]").forEach((b) => b.addEventListener("click", cerrarNinos));

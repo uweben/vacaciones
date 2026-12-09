@@ -84,7 +84,22 @@
     </section>
 
     <details class="card legend-card" open>
-      <summary class="card-title">Leyenda</summary>
+      <summary class="card-title">Leyenda y capas</summary>
+      <div id="capas" class="capas">
+        <label class="capa-sel">Vacaciones
+          <select id="capaVac">
+            <option value="todas">Todas</option>
+            <option value="pedidas">Solo pedidas y aprobadas</option>
+            <option value="previstas">Solo previstas (por pedir)</option>
+            <option value="ninguna">Ocultar</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" data-capa="ninos"> Niños (amarillo)</label>
+        <label class="check"><input type="checkbox" data-capa="escolar"> Calendario escolar</label>
+        <label class="check"><input type="checkbox" data-capa="festivos"> Festivos</label>
+        <label class="check"><input type="checkbox" data-capa="cubrir"> Días a cubrir</label>
+        <label class="check"><input type="checkbox" data-capa="resumen"> Resumen de cada mes</label>
+      </div>
       <ul class="legend">
         <li><span class="lg lg-yellow"></span>Sin niños</li>
         <li><span class="lg lg-hol">F</span>Festivo en Madrid</li>

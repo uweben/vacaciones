@@ -239,6 +239,30 @@ select, input[type="text"], input[type="password"], input[type="number"], input[
 .lg-cubrir { background: #fff4ec; color: #b8430a; box-shadow: inset 0 0 0 2px #e8590c; border: 0; }
 .lg-exc::after { content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: #c47a00; }
 
+/* Capas del calendario */
+.capas { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.capa-sel { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.capa-sel select { height: 30px; font-size: 12.5px; max-width: 62%; }
+
+body.sin-ninos .day.free { background: transparent; }
+body.sin-ninos .day.cmanual .n::before { display: none; }
+body.sin-escolar .day::after, body.sin-escolar .day.s-hito::before { display: none; }
+body.sin-festivos .day.hol .n { background: transparent; color: inherit; font-weight: inherit; }
+body.sin-festivos .mstat.f { display: none; }
+body.sin-cubrir .day.cubrir .n { box-shadow: none; background: transparent; color: inherit; font-weight: inherit; }
+body.sin-cubrir .mstat.c { display: none; }
+body.sin-resumen .mstats { display: none; }
+body.sin-festivos .mstats, body.sin-cubrir .mstats { grid-template-columns: repeat(4, auto); }
+body.sin-festivos.sin-cubrir .mstats { grid-template-columns: repeat(3, auto); }
+/* Vacaciones: filtro por estado */
+body.vf-ninguna .day.v-ord .n, body.vf-ninguna .day.v-nav .n,
+body.vf-pedidas .day.e-plan .n,
+body.vf-previstas .day.e-aprobado .n, body.vf-previstas .day.e-pendiente .n {
+  background: transparent !important; color: inherit !important; outline: none !important; font-weight: inherit; opacity: 1;
+}
+body.vf-ninguna .day .star, body.vf-pedidas .day.e-plan .star,
+body.vf-previstas .day.e-aprobado .star, body.vf-previstas .day.e-pendiente .star { display: none; }
+
 /* --------------------------------------------------------------------------
    Calendario
    -------------------------------------------------------------------------- */
