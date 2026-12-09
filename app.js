@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.4.0";
+  const APP_VERSION = "1.4.2";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -886,21 +886,28 @@
       const ultimo = UI.anio + "-" + String(m + 1).padStart(2, "0") + "-" + String(diasMes).padStart(2, "0");
       const esActual = hoy.slice(0, 7) === primero.slice(0, 7);
       // Resumen del mes: laborables, vacaciones (cualquier estado) y lo que queda por trabajar
-      let lab = 0, vac = 0;
+      let lab = 0, vac = 0, festSemana = 0;
       const porEstado = { aprobado: 0, pendiente: 0, plan: 0 };
+      const festNombres = [];
       for (let d = primero; d <= ultimo; d = addDays(d, 1)) {
+        if (fest[d]) {
+          const enSemana = dow(d) < 5;
+          if (enSemana) festSemana++;
+          festNombres.push(parse(d).getUTCDate() + " " + fest[d].nombre + (enSemana ? "" : " (" + DIAS[dow(d)] + ", no resta)"));
+        }
         if (!M.esLaborable(d)) continue;
         lab++;
         const vv = D.vacaciones[d];
         if (vv) { vac++; porEstado[vv.estado] = (porEstado[vv.estado] || 0) + 1; }
       }
       const tituloVac = "Días de vacaciones en " + MESES[m] + ": " + porEstado.aprobado + " aprobados, " + porEstado.pendiente + " pedidos, " + porEstado.plan + " por pedir";
-      html += '<article class="month' + (esActual ? " current" : "") + '"><div class="month-title"><span>' + cap(MESES[m]) + "</span>" +
+      html += '<article class="month' + (esActual ? " current" : "") + '"><div class="month-title"><span>' + cap(MESES[m]) + "</span><small>" + UI.anio + "</small></div>" +
         '<span class="mstats">' +
         '<span class="mstat" title="Días laborables del mes (lunes a viernes no festivos)">Lab ' + lab + "</span>" +
+        '<span class="mstat f' + (festSemana ? " on" : "") + '" title="' + esc(festNombres.length ? "Festivos: " + festNombres.join("; ") : "Sin festivos este mes") + '">Fest ' + festSemana + "</span>" +
         '<span class="mstat v' + (vac ? " on" : "") + '" title="' + esc(tituloVac) + '">Vac ' + vac + "</span>" +
         '<span class="mstat t" title="Laborables menos vacaciones: días que trabajas">Trab ' + (lab - vac) + "</span>" +
-        "</span></div>";
+        "</span>";
       html += '<div class="dow">' + CABECERA.map((c) => "<span>" + c + "</span>").join("") + "</div>";
       for (let lunes = mondayOf(primero); lunes <= ultimo; lunes = addDays(lunes, 7)) {
         const sem = M.semana(lunes, D.custodia);
