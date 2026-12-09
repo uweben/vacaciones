@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.1.0";
+  const APP_VERSION = "1.2.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -75,7 +75,7 @@
   /* ------------------------------------------------------------------------
      2. Modelo de datos
      ------------------------------------------------------------------------ */
-  const ESTADOS = { plan: "Planificado (sin pedir)", pendiente: "Pedido (pendiente)", aprobado: "Aprobado" };
+  const ESTADOS = { plan: "Previsto, por pedir", pendiente: "Pedido, sin aprobar", aprobado: "Aprobado" };
   const BOLSAS = { ordinaria: "Ordinaria", navidad: "Navidad" };
 
   function datosVacios() {
@@ -218,7 +218,8 @@
     }
     function saldo(anio, datos, hoy) {
       const cu = cupos(anio, datos.config);
-      const vacia = (cupo) => ({ cupo, asignados: 0, disfrutados: 0, proximos: 0, disponibles: cupo, plan: 0, pendiente: 0, aprobado: 0, proximosConfirmados: 0, proximosPlan: 0 });
+      // Cinco grupos que no se solapan y suman el cupo: disfrutados + aprobados + pedidos + porPedir + disponibles
+      const vacia = (cupo) => ({ cupo, asignados: 0, disfrutados: 0, proximos: 0, disponibles: cupo, plan: 0, pendiente: 0, aprobado: 0, aprobados: 0, pedidos: 0, porPedir: 0, pasadosSinPedir: 0 });
       const r = { ordinaria: vacia(cu.ordinaria), navidad: vacia(cu.navidad), noCuentan: [] };
       for (const [s, v] of Object.entries(datos.vacaciones)) {
         if (anioImputacion(s, v, datos.config) !== anio) continue;
@@ -227,11 +228,14 @@
         if (!esLaborable(s)) { r.noCuentan.push(s); continue; }
         b.asignados++;
         b[v.estado] = (b[v.estado] || 0) + 1;
-        if (s <= hoy) b.disfrutados++;
-        else {
+        if (s <= hoy) {
+          b.disfrutados++;
+          if (v.estado === "plan") b.pasadosSinPedir++;
+        } else {
           b.proximos++;
-          if (v.estado === "plan") b.proximosPlan++;
-          else b.proximosConfirmados++;
+          if (v.estado === "aprobado") b.aprobados++;
+          else if (v.estado === "pendiente") b.pedidos++;
+          else b.porPedir++;
         }
       }
       r.ordinaria.disponibles = r.ordinaria.cupo - r.ordinaria.asignados;
@@ -253,8 +257,11 @@
       if (anio < anioActual && o.disponibles > 0) {
         out.push({ nivel: "info", texto: "En " + anio + " quedaron " + plural(o.disponibles, "día ordinario", "días ordinarios") + " sin usar." });
       }
-      if (o.plan + n.plan > 0) {
-        out.push({ nivel: "warn", texto: plural(o.plan + n.plan, "día planificado está", "días planificados están") + " todavía sin pedir en el portal de RR. HH." });
+      if (o.porPedir + n.porPedir > 0) {
+        out.push({ nivel: "warn", texto: plural(o.porPedir + n.porPedir, "día previsto está", "días previstos están") + " todavía sin pedir en el portal de RR. HH." });
+      }
+      if (o.pasadosSinPedir + n.pasadosSinPedir > 0) {
+        out.push({ nivel: "info", texto: plural(o.pasadosSinPedir + n.pasadosSinPedir, "día ya pasado figura", "días ya pasados figuran") + " como «por pedir». Si ya los disfrutaste, márcalos como aprobados en Periodos." });
       }
       if (n.asignados > 0 && o.disponibles > 0) {
         out.push({ nivel: "warn", texto: "Norma de RR. HH.: los días de Navidad se usan después de los ordinarios, y aún te " + (o.disponibles === 1 ? "queda 1 ordinario" : "quedan " + o.disponibles + " ordinarios") + "." });
@@ -777,22 +784,31 @@
     const s = ST.motor.saldo(UI.anio, ST.datos, todayStr());
     const v = ST.datos.config.ventanaNavidad;
     const tarjeta = (cls, nombre, sub, b) => {
-      const pct = (x) => (b.cupo > 0 ? Math.max(0, Math.min(100, (x / b.cupo) * 100)) : 0);
+      const base = Math.max(b.cupo, b.asignados) || 1;
+      const pct = (x) => Math.max(0, (x / base) * 100);
+      const fila = (muestra, texto, corto, n, extra) =>
+        '<li class="' + (extra || "") + '"><i class="sq ' + cls + " " + muestra + '"></i><span><span class="lab-l">' + texto + '</span><span class="lab-s">' + corto + "</span></span><b>" + n + "</b></li>";
       return '<div class="bolsa ' + cls + '">' +
         '<div class="bolsa-head"><span class="bolsa-name">' + nombre + '</span><span class="bolsa-sub">' + sub + "</span></div>" +
-        '<div class="bar"><span class="b1" style="width:' + pct(b.disfrutados) + '%"></span><span class="b2" style="width:' + pct(b.proximosConfirmados) + '%"></span><span class="b3" style="width:' + pct(b.proximosPlan) + '%"></span></div>' +
-        '<div class="bolsa-nums">' +
-        "<div><b>" + b.disfrutados + "</b><small>Disfrutados</small></div>" +
-        "<div><b>" + b.proximos + "</b><small>Próximos</small></div>" +
-        "<div><b>" + b.plan + "</b><small>Sin pedir</small></div>" +
-        '<div class="' + (b.disponibles < 0 ? "neg" : "disp") + '"><b>' + b.disponibles + "</b><small>Libres</small></div>" +
+        '<div class="bar" title="Disfrutados, aprobados, pedidos, por pedir y libres">' +
+        '<span class="seg ' + cls + ' m-past" style="width:' + pct(b.disfrutados) + '%"></span>' +
+        '<span class="seg ' + cls + ' m-apr" style="width:' + pct(b.aprobados) + '%"></span>' +
+        '<span class="seg ' + cls + ' m-pend" style="width:' + pct(b.pedidos) + '%"></span>' +
+        '<span class="seg ' + cls + ' m-plan" style="width:' + pct(b.porPedir) + '%"></span>' +
         "</div>" +
-        '<div class="bolsa-estados">' + b.asignados + " de " + b.cupo + " asignados · aprobados " + b.aprobado + " · pedidos " + b.pendiente + "</div>" +
+        '<ul class="bolsa-rows">' +
+        fila("m-past", "Disfrutados", "Disfrutados", b.disfrutados) +
+        fila("m-apr", "Aprobados", "Aprobados", b.aprobados) +
+        fila("m-pend", "Pedidos, sin aprobar", "Pedidos", b.pedidos) +
+        fila("m-plan", "Previstos, por pedir", "Por pedir", b.porPedir) +
+        fila("m-free", "Libres, sin planificar", "Libres", b.disponibles, "libres" + (b.disponibles < 0 ? " neg" : "")) +
+        "</ul>" +
+        '<div class="bolsa-total">Total: ' + b.cupo + " días" + (b.disponibles < 0 ? " · te pasas en " + -b.disponibles : "") + "</div>" +
         "</div>";
     };
     $("bolsas").innerHTML =
       tarjeta("ord", "Ordinaria (STD)", "pedir antes del 31 dic", s.ordinaria) +
-      tarjeta("nav", "Navidad (Special)", fmtMD(v.desde).replace(" de ", " ") + " – " + fmtMD(v.hasta).replace(" de ", " "), s.navidad);
+      tarjeta("nav", "★ Navidad (Special)", fmtMD(v.desde).replace(" de ", " ") + " – " + fmtMD(v.hasta).replace(" de ", " "), s.navidad);
   }
 
   function renderAvisos() {
@@ -860,7 +876,7 @@
           if (s === UI.sel) cls.push("sel");
           if (s === UI.rangoInicio) cls.push("range-start");
           const etiqueta = fechaLarga(s) + (fest[s] ? ", festivo: " + fest[s].nombre : "") + (v ? ", vacaciones " + BOLSAS[v.bolsa] + " " + ESTADOS[v.estado] : "");
-          html += '<button class="' + cls.join(" ") + '" type="button" data-d="' + s + '" aria-label="' + esc(etiqueta) + '"><span class="n">' + parse(s).getUTCDate() + "</span></button>";
+          html += '<button class="' + cls.join(" ") + '" type="button" data-d="' + s + '" aria-label="' + esc(etiqueta) + '"><span class="n">' + parse(s).getUTCDate() + "</span>" + (v && v.bolsa === "navidad" ? '<i class="star" aria-hidden="true">★</i>' : "") + "</button>";
         }
         html += "</div>";
       }

@@ -72,8 +72,8 @@
         <label class="check"><input type="checkbox" id="rangeMode"> Por rango (toca inicio y fin)</label>
         <label class="field-inline">Estado al añadir
           <select id="defaultEstado">
-            <option value="plan">Planificado (sin pedir)</option>
-            <option value="pendiente">Pedido (pendiente)</option>
+            <option value="plan">Previsto, por pedir</option>
+            <option value="pendiente">Pedido, sin aprobar</option>
             <option value="aprobado">Aprobado</option>
           </select>
         </label>
@@ -86,10 +86,9 @@
       <ul class="legend">
         <li><span class="lg lg-yellow"></span>Semana sin niños</li>
         <li><span class="lg lg-hol">F</span>Festivo en Madrid</li>
-        <li><span class="lg lg-ord"></span>Ordinaria aprobada</li>
-        <li><span class="lg lg-ord lg-pend"></span>Ordinaria pedida (pendiente)</li>
-        <li><span class="lg lg-ord lg-plan"></span>Ordinaria planificada (sin pedir)</li>
-        <li><span class="lg lg-nav"></span>Navidad (Special)</li>
+        <li><span class="lg lg-ord"></span><span class="lg lg-ord lg-pend"></span><span class="lg lg-ord lg-plan"></span>Ordinaria: aprobada · pedida · por pedir</li>
+        <li><span class="lg lg-nav"></span><span class="lg lg-nav lg-pend"></span><span class="lg lg-nav lg-plan"></span>★ Navidad: aprobada · pedida · por pedir</li>
+        <li><span class="lg lg-ord" style="opacity:.55"></span>Día ya disfrutado (más claro)</li>
         <li><span class="lg lg-school-vac"></span>Vacaciones escolares</li>
         <li><span class="lg lg-school-nl"></span>Día no lectivo</li>
         <li><span class="lg lg-school-pend"></span>Escolar por confirmar</li>
@@ -215,8 +214,8 @@
       </label>
       <label class="field">Estado en RR. HH.
         <select id="fEstado">
-          <option value="plan">Planificado (aún sin pedir)</option>
-          <option value="pendiente">Pedido (pendiente de aprobar)</option>
+          <option value="plan">Previsto, aún por pedir</option>
+          <option value="pendiente">Pedido, pendiente de aprobar</option>
           <option value="aprobado">Aprobado</option>
         </select>
       </label>
