@@ -140,9 +140,15 @@ tfoot td{font-weight:700;border-bottom:0}
 .toplinks a{color:var(--accent);font-weight:600;font-size:.86rem;text-decoration:none}
 .banner{background:var(--away-soft);border:1px solid var(--away);border-radius:12px;padding:10px 12px;font-size:.88rem}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:600;z-index:30;max-width:calc(100% - 32px)}
-.overlay{position:fixed;inset:0;background:color-mix(in srgb,#000 60%,transparent);z-index:20;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.overlay{position:fixed;inset:0;background:color-mix(in srgb,#0b1012 94%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);z-index:20;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
 .overlay .inner{background:var(--surface);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;max-width:460px;width:100%;max-height:100%;overflow:auto}
-.overlay img{border-radius:10px;border:1px solid var(--line)}
+.overlay img{border-radius:10px;border:1px solid var(--line);width:100%}
+.ovbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ovbar b{font-size:1.05rem;text-transform:capitalize}
+.ovseg{display:flex;border:1px solid var(--line);border-radius:999px;padding:3px;gap:3px}
+.ovseg button{flex:1;border:0;border-radius:999px;background:transparent;padding:7px 10px;font-weight:600}
+.ovseg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink,#fff)}
+.calbtn{margin:0 auto;display:block}
 @media (max-width:420px){.day{min-height:60px;padding:4px 3px}.tag{font-size:.6rem;padding:1px 3px}.monthbar h2{font-size:1.6rem}}
 @media (prefers-reduced-motion:no-preference){.day{transition:background .15s}}
 </style>
@@ -166,6 +172,7 @@ tfoot td{font-weight:700;border-bottom:0}
   </div>
 
   <div class="legend" id="legend"></div>
+  <button class="calbtn" id="calimg" type="button">Imagen del calendario de los niños</button>
 
   <section class="cal" aria-label="Calendario del mes">
     <div class="dow"><div>L</div><div>M</div><div>X</div><div>J</div><div>V</div><div>S</div><div>D</div></div>
@@ -189,6 +196,8 @@ tfoot td{font-weight:700;border-bottom:0}
 <div class="toast" id="toast" hidden></div>
 <div class="overlay" id="overlay" hidden>
   <div class="inner">
+    <div class="ovbar"><button class="navbtn" id="ovprev" aria-label="Mes anterior">‹</button><b id="ovtitle"></b><button class="navbtn" id="ovnext" aria-label="Mes siguiente">›</button></div>
+    <div class="ovseg" id="ovseg"><button type="button" data-modo="horas" aria-pressed="true">Con sus horas</button><button type="button" data-modo="cal" aria-pressed="false">Solo calendario</button></div>
     <img id="ovimg" alt="Calendario del mes para enviar">
     <p class="hint">En el móvil, «Compartir» la manda directa a WhatsApp. Si no aparece, mantén pulsada la imagen o haz una captura.</p>
     <div class="actions"><button class="primary" id="ovshare">Compartir</button><button id="ovsave">Guardar imagen</button><button id="ovclose">Cerrar</button></div>
@@ -654,9 +663,60 @@ function renderSettings(){
 
 /* ---------- imagen para WhatsApp ---------- */
 let lastBlob=null,lastName="";
-async function showImage(n){
+/** Estado de la imagen: niñera (o ninguna), mes y modo. Navega sin tocar el mes de la pantalla */
+const IMG={n:null,y:0,m:0,modo:"horas"};
+function showImage(n){IMG.n=n||null;IMG.y=view.y;IMG.m=view.m;IMG.modo=n?"horas":"cal";pintarImagen()}
+function pintarImagen(){
+  $("ovtitle").textContent=MONTHS[IMG.m]+" "+IMG.y;
+  $("ovseg").hidden=!IMG.n;
+  $("ovseg").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.modo===IMG.modo)));
+  if(IMG.modo==="cal"||!IMG.n)return imagenCalendario(IMG.y,IMG.m,IMG.n);
+  return imagenHoras(IMG.n,IMG.y,IMG.m);
+}
+function mostrarBlob(b,nombre){
+  lastBlob=b;lastName=nombre;const img=$("ovimg");if(img.dataset.url)URL.revokeObjectURL(img.dataset.url);
+  img.dataset.url=URL.createObjectURL(b);img.src=img.dataset.url;
+  const f=new File([b],lastName,{type:"image/png"});
+  $("ovshare").hidden=!(navigator.canShare&&navigator.canShare({files:[f]}));
+  $("overlay").hidden=false;
+}
+/** Solo calendario: con/sin niños, festivos y cole. Sin horas ni importes */
+async function imagenCalendario(y,m,n){
   try{await document.fonts.ready}catch(e){}
-  const {y,m}=view,s=monthSummary(n,y,m);
+  const W=1080,pad0=64,cw=(W-pad0*2)/7,ch=150;
+  const first=wd(y,m,1),dim=new Date(y,m+1,0).getDate(),rows=Math.ceil((first+dim)/7);
+  const H=300+rows*ch+170;
+  const cv=document.createElement("canvas");cv.width=W;cv.height=H;const x=cv.getContext("2d");
+  const rr=(X,Y,w,h,r)=>{x.beginPath();x.moveTo(X+r,Y);x.arcTo(X+w,Y,X+w,Y+h,r);x.arcTo(X+w,Y+h,X,Y+h,r);x.arcTo(X,Y+h,X,Y,r);x.arcTo(X,Y,X+w,Y,r);x.closePath()};
+  x.fillStyle="#ffffff";x.fillRect(0,0,W,H);
+  x.fillStyle="#1f6b63";x.fillRect(0,0,W,14);
+  x.fillStyle="#1f2a2e";x.font="700 76px 'Bricolage Grotesque', sans-serif";
+  x.fillText(MONTHS[m][0].toUpperCase()+MONTHS[m].slice(1)+" "+y,pad0,128);
+  x.font="600 38px Figtree, sans-serif";x.fillStyle="#1f6b63";x.fillText("Calendario de los niños",pad0,186);
+  const top=250;x.font="700 30px Figtree, sans-serif";x.fillStyle="#69757a";x.textAlign="center";
+  ["L","M","X","J","V","S","D"].forEach((d,i)=>x.fillText(d,pad0+cw*i+cw/2,top));x.textAlign="left";
+  for(let d=1;d<=dim;d++){
+    const i=first+d-1,cx=pad0+(i%7)*cw,cy=top+30+Math.floor(i/7)*ch,k=keyOf(y,m,d),w=i%7;
+    const hol=holidayName(k),away=isAway(k),sc=inSchool(k);
+    rr(cx+5,cy+5,cw-10,ch-10,18);
+    if(away){x.fillStyle="#fcf3c4";x.fill();x.lineWidth=3;x.strokeStyle="#f3d54e";x.stroke()}
+    else{x.fillStyle=w>4?"#f6f5f0":"#ffffff";x.fill();x.lineWidth=2;x.strokeStyle="#e3e6e4";x.stroke()}
+    x.fillStyle=hol!==undefined?"#c4403a":"#1f2a2e";x.font="700 38px Figtree, sans-serif";x.fillText(String(d),cx+22,cy+52);
+    x.font="600 22px Figtree, sans-serif";
+    if(hol!==undefined){x.fillStyle="#c4403a";x.fillText("Festivo",cx+22,cy+108)}
+    else if(sc&&w<5){x.fillStyle="#2b7fb8";x.fillText("Sin cole",cx+22,cy+108)}
+  }
+  const ly=top+30+rows*ch+40;
+  const items=[["#ffffff","#e3e6e4","Con niños"],["#fcf3c4","#f3d54e","Sin niños"]];
+  let lx=pad0;x.font="600 28px Figtree, sans-serif";
+  for(const [f,b,t] of items){rr(lx,ly,44,44,10);x.fillStyle=f;x.fill();x.lineWidth=3;x.strokeStyle=b;x.stroke();x.fillStyle="#1f2a2e";x.fillText(t,lx+58,ly+32);lx+=58+x.measureText(t).width+44}
+  x.fillStyle="#c4403a";x.fillText("Festivo",lx,ly+32);lx+=x.measureText("Festivo").width+40;
+  x.fillStyle="#2b7fb8";x.fillText("Sin cole",lx,ly+32);
+  cv.toBlob(b=>mostrarBlob(b,`calendario-${MONTHS[m]}-${y}.png`),"image/png");
+}
+async function imagenHoras(n,y,m){
+  try{await document.fonts.ready}catch(e){}
+  const s=monthSummary(n,y,m);
   const W=1080,pad0=64,cw=(W-pad0*2)/7,ch=150;
   const first=wd(y,m,1),dim=new Date(y,m+1,0).getDate(),rows=Math.ceil((first+dim)/7);
   const H=330+rows*ch+250;
@@ -689,11 +749,12 @@ async function showImage(n){
   const stats=[[String(s.days.length),"días"],[num(s.hours),"horas"],[eur(s.total),"total"]];
   stats.forEach(([v,l],i)=>{const sx=pad0+40+i*((W-pad0*2-80)/3);x.fillStyle="#1f2a2e";x.font="700 60px 'Bricolage Grotesque', sans-serif";x.fillText(v,sx,fy+90);x.fillStyle="#69757a";x.font="700 26px Figtree, sans-serif";x.fillText(l.toUpperCase(),sx,fy+135)});
   x.fillStyle="#69757a";x.font="500 26px Figtree, sans-serif";x.fillText(`${eur(n.rate)} por hora`,pad0,H-30);
-  cv.toBlob(b=>{lastBlob=b;lastName=`${n.name}-${MONTHS[m]}-${y}.png`;$("ovimg").src=URL.createObjectURL(b);
-    const f=new File([b],lastName,{type:"image/png"});
-    $("ovshare").hidden=!(navigator.canShare&&navigator.canShare({files:[f]}));
-    $("overlay").hidden=false},"image/png");
+  cv.toBlob(b=>mostrarBlob(b,`${n.name}-${MONTHS[m]}-${y}.png`),"image/png");
 }
+$("ovprev").onclick=()=>{IMG.m--;if(IMG.m<0){IMG.m=11;IMG.y--}pintarImagen()};
+$("ovnext").onclick=()=>{IMG.m++;if(IMG.m>11){IMG.m=0;IMG.y++}pintarImagen()};
+$("ovseg").addEventListener("click",e=>{const b=e.target.closest("button[data-modo]");if(!b)return;IMG.modo=b.dataset.modo;pintarImagen()});
+$("calimg").onclick=()=>showImage(null);
 $("ovclose").onclick=()=>{$("overlay").hidden=true};
 $("overlay").addEventListener("click",e=>{if(e.target.id==="overlay")$("overlay").hidden=true});
 $("ovshare").onclick=async()=>{
@@ -710,7 +771,12 @@ $("ovsave").onclick=()=>{
 $("prev").onclick=()=>{view.m--;if(view.m<0){view.m=11;view.y--}sel=null;render()};
 $("next").onclick=()=>{view.m++;if(view.m>11){view.m=0;view.y++}sel=null;render()};
 $("status").onclick=()=>descargar();
-document.addEventListener("keydown",e=>{if(e.key==="Escape")$("overlay").hidden=true});
+document.addEventListener("keydown",e=>{
+  if($("overlay").hidden)return;
+  if(e.key==="Escape")$("overlay").hidden=true;
+  else if(e.key==="ArrowLeft")$("ovprev").click();
+  else if(e.key==="ArrowRight")$("ovnext").click();
+});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&conectado())descargar()});
 
 // Para comprobaciones automáticas
