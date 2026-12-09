@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.6.0";
+  const APP_VERSION = "1.6.1";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -85,6 +85,7 @@
         cupoOrdinario: 23,
         cupoNavidad: 3,
         ventanaNavidad: { desde: "12-20", hasta: "01-07" },
+        prorrogaOrdinarios: "01-31",
         cuposPorAnio: {}
       },
       custodia: { base: null, cambios: [], excepciones: {}, dias: {}, reglasEscolares: {} },
@@ -105,6 +106,8 @@
       d.config.ventanaNavidad = { desde: c.ventanaNavidad.desde, hasta: c.ventanaNavidad.hasta };
     }
     d.config.cuposPorAnio = c.cuposPorAnio && typeof c.cuposPorAnio === "object" ? c.cuposPorAnio : {};
+    if (typeof c.prorrogaOrdinarios === "string" && /^\d\d-\d\d$/.test(c.prorrogaOrdinarios)) d.config.prorrogaOrdinarios = c.prorrogaOrdinarios;
+    if (c.prorrogaOrdinarios === "") d.config.prorrogaOrdinarios = "";
     const cu = raw.custodia || {};
     d.custodia.base = cu.base && cu.base.lunes ? { lunes: mondayOf(cu.base.lunes), sinNinos: !!cu.base.sinNinos } : null;
     d.custodia.cambios = Array.isArray(cu.cambios) ? cu.cambios.filter((x) => x && x.lunes).map((x) => ({ lunes: mondayOf(x.lunes), sinNinos: !!x.sinNinos })) : [];
@@ -295,6 +298,82 @@
       if (md <= v.hasta) return y - 1;
       return null;
     }
+    /** Año anterior cuyos ordinarios aún se pueden disfrutar este día (prórroga de enero), o null */
+    function anioProrroga(s, cfg) {
+      const p = cfg.prorrogaOrdinarios;
+      if (!p) return null;
+      return s.slice(5) <= p ? yearOf(s) - 1 : null;
+    }
+
+    /**
+     * Reparte días laborables entre bolsas gastando primero lo que caduca antes:
+     * 1) días de enero fuera de la ventana de Navidad → ordinarios sobrantes del año anterior
+     * 2) diciembre en la ventana → ordinarios del año y, al acabarse, Navidad
+     * 3) enero en la ventana → ordinarios sobrantes del año anterior, luego Navidad del año anterior
+     * 4) el resto → ordinarios del año del día
+     */
+    function repartir(dias, modo, datos, hoy) {
+      const cfg = datos.config;
+      const libres = {}, antes = {};
+      const k = (b, a) => {
+        const key = b + "|" + a;
+        if (!(key in libres)) { libres[key] = saldo(a, datos, hoy)[b].disponibles; antes[key] = libres[key]; }
+        return key;
+      };
+      const asign = {};
+      const fuera = [];
+      const usar = (d, b, a) => { asign[d] = { bolsa: b, anio: a }; libres[k(b, a)]--; };
+      const quedan = (b, a) => libres[k(b, a)] > 0;
+      const orden = dias.slice().sort();
+      if (modo === "navidad") {
+        for (const d of orden) {
+          const an = anioNavidad(d, cfg);
+          if (an === null) fuera.push(d);
+          else usar(d, "navidad", an);
+        }
+      } else if (modo === "ordinaria") {
+        for (const d of orden) {
+          const prev = anioProrroga(d, cfg);
+          usar(d, "ordinaria", prev !== null && quedan("ordinaria", prev) ? prev : yearOf(d));
+        }
+      } else {
+        const dic = [], eneDentro = [], eneFuera = [], resto = [];
+        for (const d of orden) {
+          const an = anioNavidad(d, cfg);
+          const prev = anioProrroga(d, cfg);
+          if (an !== null && an === yearOf(d)) dic.push(d);
+          else if (an !== null) eneDentro.push(d);
+          else if (prev !== null) eneFuera.push(d);
+          else resto.push(d);
+        }
+        // Los días de diciembre solo pueden usar bolsas de su año: se les reserva primero lo que necesitan
+        const aniosCampana = Array.from(new Set(dic.map(yearOf).concat(eneFuera.map((d) => yearOf(d) - 1))));
+        const reservaDic = {};
+        for (const a of aniosCampana) {
+          const nDic = dic.filter((d) => yearOf(d) === a).length;
+          const nav = Math.max(0, libres[k("navidad", a)]);
+          reservaDic[a] = Math.min(Math.max(0, libres[k("ordinaria", a)]), Math.max(0, nDic - nav));
+        }
+        for (const d of eneFuera) {
+          const a = yearOf(d) - 1;
+          if (libres[k("ordinaria", a)] - (reservaDic[a] || 0) > 0) usar(d, "ordinaria", a);
+        }
+        for (const d of dic) {
+          const a = yearOf(d);
+          if (quedan("ordinaria", a)) usar(d, "ordinaria", a);
+          else if (quedan("navidad", a)) usar(d, "navidad", a);
+          else usar(d, "ordinaria", a);
+        }
+        for (const d of eneDentro) {
+          const a = anioNavidad(d, cfg);
+          if (anioProrroga(d, cfg) === a && quedan("ordinaria", a)) usar(d, "ordinaria", a);
+          else if (quedan("navidad", a)) usar(d, "navidad", a);
+        }
+        for (const d of orden) if (!asign[d]) usar(d, "ordinaria", yearOf(d));
+      }
+      return { asign, fuera, libres, antes };
+    }
+
     function cupos(anio, cfg) {
       const o = (cfg.cuposPorAnio || {})[anio] || {};
       return {
@@ -345,7 +424,9 @@
         out.push({ nivel: "warn", texto: (o.disponibles === 1 ? "Te queda " : "Te quedan ") + plural(o.disponibles, "día ordinario", "días ordinarios") + " sin asignar. RR. HH. exige pedirlos antes del 31 de diciembre (faltan " + plural(quedan, "día", "días") + ")." });
       }
       if (anio < anioActual && o.disponibles > 0) {
-        out.push({ nivel: "info", texto: "En " + anio + " quedaron " + plural(o.disponibles, "día ordinario", "días ordinarios") + " sin usar." });
+        const limite = datos.config.prorrogaOrdinarios ? (anio + 1) + "-" + datos.config.prorrogaOrdinarios : null;
+        if (limite && hoy <= limite) out.push({ nivel: "warn", texto: "Aún puedes disfrutar " + plural(o.disponibles, "día ordinario", "días ordinarios") + " de " + anio + " hasta el " + fmtMD(datos.config.prorrogaOrdinarios) + "." });
+        else out.push({ nivel: "info", texto: "En " + anio + " quedaron " + plural(o.disponibles, "día ordinario", "días ordinarios") + " sin usar." });
       }
       if (o.porPedir + n.porPedir > 0) {
         out.push({ nivel: "warn", texto: plural(o.porPedir + n.porPedir, "día previsto está", "días previstos están") + " todavía sin pedir en el portal de RR. HH." });
@@ -451,7 +532,7 @@
       return out;
     }
 
-    return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, estadoDia, reglaVacaciones, periodoEscolar, aCubrir, VENTANAS, anioNavidad, cupos, anioImputacion, saldo, avisos, periodos, puentes };
+    return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, estadoDia, reglaVacaciones, periodoEscolar, aCubrir, VENTANAS, anioNavidad, anioProrroga, repartir, cupos, anioImputacion, saldo, avisos, periodos, puentes };
   }
 
   function fmtMD(md) {
@@ -806,7 +887,9 @@
     }
     if (tool === "ordinaria") {
       if (actual && actual.bolsa === "ordinaria" && alternar) return { op: { k: "del", p: ["vacaciones", s] } };
-      return { op: { k: "set", p: ["vacaciones", s], v: { bolsa: "ordinaria", anio: yearOf(s), estado: actual ? actual.estado : UI.estadoDefecto } } };
+      const prev = M.anioProrroga(s, D.config);
+      const anioOrd = prev !== null && M.saldo(prev, D, todayStr()).ordinaria.disponibles > 0 ? prev : yearOf(s);
+      return { op: { k: "set", p: ["vacaciones", s], v: { bolsa: "ordinaria", anio: anioOrd, estado: actual ? actual.estado : UI.estadoDefecto } } };
     }
     if (tool === "navidad") {
       const anio = M.anioNavidad(s, D.config);
@@ -1276,32 +1359,18 @@
     const origen = FORM.original ? FORM.original.fechas : [];
     const base = aplicarOps(ST.datos, origen.map((d) => ({ k: "del", p: ["vacaciones", d] })));
     r.base = base;
-    const clave = (bolsa, anio) => {
-      const k = bolsa + "|" + anio;
-      if (!(k in r.libres)) {
-        r.libres[k] = M.saldo(anio, base, hoy)[bolsa].disponibles;
-        r.antes[k] = r.libres[k];
-      }
-      return k;
-    };
+    const laborables = [];
     for (let d = desde; d <= hasta; d = addDays(d, 1)) {
-      if (!M.esLaborable(d)) { r.saltados.push(d); continue; }
-      const anioNav = M.anioNavidad(d, base.config);
-      let bolsa = "ordinaria", anio = yearOf(d);
-      if (modo === "navidad") {
-        if (anioNav === null) { r.fuera.push(d); continue; }
-        bolsa = "navidad"; anio = anioNav;
-      } else if (modo === "auto" && anioNav !== null) {
-        if (anioNav < yearOf(d)) {
-          // Enero dentro de la ventana: primero los días de Navidad del año anterior, que caducan el 7 de enero
-          if (r.libres[clave("navidad", anioNav)] > 0) { bolsa = "navidad"; anio = anioNav; }
-        } else if (r.libres[clave("ordinaria", anioNav)] <= 0 && r.libres[clave("navidad", anioNav)] > 0) {
-          // Diciembre: primero los ordinarios del año y, cuando se acaban, los de Navidad
-          bolsa = "navidad"; anio = anioNav;
-        }
-      }
-      r.libres[clave(bolsa, anio)]--;
-      r.dias.push({ d, bolsa, anio, previo: base.vacaciones[d] || null });
+      if (!M.esLaborable(d)) r.saltados.push(d);
+      else laborables.push(d);
+    }
+    const rep = M.repartir(laborables, modo, base, hoy);
+    r.libres = rep.libres;
+    r.antes = rep.antes;
+    r.fuera = rep.fuera;
+    for (const d of laborables) {
+      const a = rep.asign[d];
+      if (a) r.dias.push({ d, bolsa: a.bolsa, anio: a.anio, previo: base.vacaciones[d] || null });
     }
     if (!r.dias.length) {
       r.errores.push(r.fuera.length ? "Ningún día del rango cae dentro de la ventana de Navidad." : "En ese rango no hay días laborables: no gastas vacaciones.");
@@ -1700,6 +1769,7 @@
       $("cfgCupoNav").value = c.cupoNavidad;
       $("cfgNavDesde").value = c.ventanaNavidad.desde;
       $("cfgNavHasta").value = c.ventanaNavidad.hasta;
+      $("cfgProrroga").value = c.prorrogaOrdinarios || "";
     }
     $("connInfo").innerHTML = esc(conectado()
       ? "Conectado a " + a.owner + "/" + a.repo + " (" + a.path + ")." + describirPendientes()
@@ -2159,8 +2229,14 @@
         toast("La ventana de Navidad va en formato MM-DD, por ejemplo 12-20 y 01-07.", "warn");
         return;
       }
+      const prorroga = $("cfgProrroga").value.trim();
+      if (prorroga && !/^01-(0[1-9]|[12]\d|3[01])$|^0[23]-(0[1-9]|[12]\d|3[01])$/.test(prorroga)) {
+        toast("La prórroga va en formato MM-DD de enero a marzo, por ejemplo 01-31. Déjala vacía si no hay prórroga.", "warn");
+        return;
+      }
       document.activeElement && document.activeElement.blur();
       cambiar([
+        { k: "set", p: ["config", "prorrogaOrdinarios"], v: prorroga },
         { k: "set", p: ["config", "cupoOrdinario"], v: ord },
         { k: "set", p: ["config", "cupoNavidad"], v: nav },
         { k: "set", p: ["config", "ventanaNavidad"], v: { desde, hasta } }
