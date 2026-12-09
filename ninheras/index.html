@@ -137,6 +137,13 @@ tfoot td{font-weight:700;border-bottom:0}
 .status{font-size:.78rem;color:var(--muted);text-align:right;background:none;border:0;padding:0;font-weight:500}
 .status.err{color:var(--holiday)}
 .toplinks{display:flex;gap:12px;align-items:center}
+.eye{width:40px;height:40px;padding:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center}
+.eye svg{width:22px;height:22px}
+.eye[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+body.privado .day.vac{box-shadow:none}
+body.privado .vlabel,body.privado .lg-vac{display:none}
+body.privado .oculto{-webkit-text-security:disc;text-security:disc}
+.privnote{font-size:.8rem;color:var(--muted);text-align:center}
 .toplinks a{color:var(--accent);font-weight:600;font-size:.86rem;text-decoration:none}
 .banner{background:var(--away-soft);border:1px solid var(--away);border-radius:12px;padding:10px 12px;font-size:.88rem}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:600;z-index:30;max-width:calc(100% - 32px)}
@@ -158,6 +165,7 @@ tfoot td{font-weight:700;border-bottom:0}
   <header class="row between">
     <h1>Cuentas de las niñeras</h1>
     <div class="toplinks">
+      <button class="eye" id="eye" type="button" aria-pressed="false" title="Ocultar importes"></button>
       <a href="../">Vacaciones ↗</a>
       <button class="status" id="status" type="button" title="Sincronización con GitHub">Cargando…</button>
     </div>
@@ -218,6 +226,10 @@ const parseKey=k=>{const [y,m,d]=k.split("-").map(Number);return {y,m:m-1,d}};
 const eur=v=>new Intl.NumberFormat("es-ES",{style:"currency",currency:"EUR"}).format(v);
 const num=v=>new Intl.NumberFormat("es-ES",{maximumFractionDigits:2}).format(v);
 const fechaES=k=>{const p=parseKey(k);return `${pad(p.d)}/${pad(p.m+1)}/${p.y}`};
+let PRIV=(()=>{try{return localStorage.getItem("nin.privado")==="1"}catch(e){return false}})();
+const MASK="•••";
+/** Importe para la pantalla: oculto si está activado el ojo */
+const eurV=v=>PRIV?MASK+" €":eur(v);
 const clone=o=>JSON.parse(JSON.stringify(o));
 const wd=(y,m,d)=>(new Date(y,m,d).getDay()+6)%7; // 0 = lunes
 
@@ -309,10 +321,10 @@ function monthSummary(n,y,m){
   for(let d=1;d<=dim;d++){const k=keyOf(y,m,d);const v=hoursFor(n,k);if(v>0){days.push({d,v});h+=v}}
   return {days,hours:h,total:Math.round(h*n.rate*100)/100};
 }
-function message(n,y,m){
-  const s=monthSummary(n,y,m);
+function message(n,y,m,ocultar){
+  const s=monthSummary(n,y,m);const E=v=>ocultar?MASK+" €":eur(v);
   const list=s.days.map(x=>x.d).join(", ");
-  return `Hola ${n.name}. En ${MONTHS[m]} son en total ${s.days.length} días (${num(s.hours)} horas), lo que hace un total de ${eur(s.total)}.`+
+  return `Hola ${n.name}. En ${MONTHS[m]} son en total ${s.days.length} días (${num(s.hours)} horas), lo que hace un total de ${E(s.total)}.`+
     (s.days.length?`\nDías: ${list}.`:"");
 }
 
@@ -451,7 +463,7 @@ function renderLegend(){
     el("span",{},el("i",{class:"sw",style:"background:repeating-linear-gradient(135deg,var(--away-soft) 0 3px,transparent 3px 6px);border:1px solid var(--away)"}),"Semana sin niños"),
     el("span",{},el("i",{class:"sw",style:"border:1px solid var(--holiday)"}),"Festivo"),
     el("span",{},el("i",{class:"sw",style:"background:var(--school-soft);border:1px solid var(--school)"}),"Vacaciones del cole"),
-    el("span",{},el("i",{class:"sw",style:"box-shadow:inset 0 -3px 0 var(--vac);border:1px solid var(--line)"}),"Tus vacaciones"),
+    el("span",{class:"lg-vac"},el("i",{class:"sw",style:"box-shadow:inset 0 -3px 0 var(--vac);border:1px solid var(--line)"}),"Tus vacaciones"),
     el("span",{},el("i",{class:"sw",style:"background:var(--accent);width:8px;height:8px;border-radius:50%"}),"Cambiado a mano")
   );
 }
@@ -502,7 +514,7 @@ function renderDay(){
   if(e.sin!==null) P.append(el("p",{class:"hint"},`Niños: ${e.texto}. Es el mismo dato que en la app de Vacaciones.`));
   const scd=inSchool(k);
   if(scd) P.append(el("p",{class:"hint"},`Sin cole (${scd.name}): no se cuentan horas a quien no viene en vacaciones del cole. Si alguna viene, súbele las horas aquí abajo.`));
-  if(onVacation(k)){
+  if(onVacation(k)&&!PRIV){
     const v=VD.vacaciones[k];
     P.append(el("p",{class:"hint"},`Estás de vacaciones (${v.bolsa==="navidad"?"Navidad":"ordinaria"}, ${({plan:"prevista",pendiente:"pedida",aprobado:"aprobada"})[v.estado]||v.estado}).`));
   }
@@ -554,7 +566,7 @@ function resetCustody(k){
 function renderCards(){
   const C=$("cards");C.replaceChildren();const {y,m}=view;const mk=`${y}-${pad(m+1)}`;
   for(const n of S.nannies){
-    const s=monthSummary(n,y,m),msg=message(n,y,m);
+    const s=monthSummary(n,y,m),msg=message(n,y,m);const msgV=message(n,y,m,PRIV);
     const phone=(n.phone||"").replace(/[^\d]/g,"");
     const wa=`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
     const paid=el("input",{type:"checkbox",id:"paid-"+n.id});paid.checked=!!(S.paid[mk]&&S.paid[mk][n.id]);
@@ -562,12 +574,12 @@ function renderCards(){
     const fin=ultimoFin(n),iniMes=`${y}-${pad(m+1)}-01`,finMes=`${y}-${pad(m+1)}-31`;
     const aviso=fin&&fin<finMes?el("div",{class:"hint aviso"},`Su horario termina el ${fechaES(fin)}. Para después, añade el horario nuevo en Ajustes.`):"";
     C.append(el("article",{class:"card "+n.id},
-      el("div",{},el("h3",{},n.name),aviso,el("div",{class:"shift"},n.shift?`${n.shift} · ${eur(n.rate)}/h`:`${eur(n.rate)}/h`)),
+      el("div",{},el("h3",{},n.name),aviso,el("div",{class:"shift"},n.shift?`${n.shift} · ${eurV(n.rate)}/h`:`${eurV(n.rate)}/h`)),
       el("div",{class:"stats"},
         el("div",{class:"stat"},el("b",{},String(s.days.length)),el("span",{},"días")),
         el("div",{class:"stat"},el("b",{},num(s.hours)),el("span",{},"horas")),
-        el("div",{class:"stat"},el("b",{},eur(s.total).replace(/\s?€/,"")),el("span",{},"euros"))),
-      el("pre",{class:"msg"},msg),
+        el("div",{class:"stat"},el("b",{},PRIV?MASK:eur(s.total).replace(/\s?€/,"")),el("span",{},"euros"))),
+      el("pre",{class:"msg"},msgV),
       el("div",{class:"actions"},
         el("button",{onclick:()=>copy(msg)},"Copiar texto"),
         el("button",{onclick:()=>showImage(n)},"Imagen"),
@@ -585,10 +597,10 @@ function renderYear(){
   for(let i=0;i<12;i++){
     const m=(7+i)%12,y=startY+(7+i>=12?1:0),mk=`${y}-${pad(m+1)}`;
     let sum=0;
-    const cells=S.nannies.map((n,j)=>{const v=monthSummary(n,y,m).total;tot[j]+=v;sum+=v;const pd=S.paid[mk]&&S.paid[mk][n.id];return el("td",{},eur(v)+(pd?" ✓":""))});
-    body.append(el("tr",{class:(y===view.y&&m===view.m)?"cur":""},el("td",{},el("button",{class:"link",onclick:()=>{view={y,m};sel=null;render();window.scrollTo({top:0,behavior:"smooth"})}},MONTHS[m])),...cells,el("td",{},eur(sum))));
+    const cells=S.nannies.map((n,j)=>{const v=monthSummary(n,y,m).total;tot[j]+=v;sum+=v;const pd=S.paid[mk]&&S.paid[mk][n.id];return el("td",{},eurV(v)+(pd?" ✓":""))});
+    body.append(el("tr",{class:(y===view.y&&m===view.m)?"cur":""},el("td",{},el("button",{class:"link",onclick:()=>{view={y,m};sel=null;render();window.scrollTo({top:0,behavior:"smooth"})}},MONTHS[m])),...cells,el("td",{},eurV(sum))));
   }
-  T.append(el("thead",{},head),body,el("tfoot",{},el("tr",{},el("td",{},"Total"),...tot.map(v=>el("td",{},eur(v))),el("td",{},eur(tot.reduce((a,b)=>a+b,0))))));
+  T.append(el("thead",{},head),body,el("tfoot",{},el("tr",{},el("td",{},"Total"),...tot.map(v=>el("td",{},eurV(v))),el("td",{},eurV(tot.reduce((a,b)=>a+b,0))))));
 }
 
 function renderSettings(){
@@ -596,7 +608,7 @@ function renderSettings(){
   box.dataset.built="1";box.replaceChildren();
   for(const n of S.nannies){
     const f=el("fieldset",{},el("legend",{},n.name));
-    const inp=(lab,type,val,on,id)=>{const i=el("input",{type,id,value:val,step:type==="number"?"0.5":null,inputmode:type==="number"?"decimal":null});i.addEventListener("change",()=>{on(i.value);save();render()});return el("label",{style:"display:flex;flex-direction:column;gap:3px;font-size:.8rem;font-weight:700;color:var(--muted)",for:id},lab,i)};
+    const inp=(lab,type,val,on,id)=>{const i=el("input",{type,id,value:val,class:(id.startsWith("rt-")||id.startsWith("ph-"))?"oculto":null,step:type==="number"?"0.5":null,inputmode:type==="number"?"decimal":null});i.addEventListener("change",()=>{on(i.value);save();render()});return el("label",{style:"display:flex;flex-direction:column;gap:3px;font-size:.8rem;font-weight:700;color:var(--muted)",for:id},lab,i)};
     f.append(el("div",{class:"row"},
       inp("Nombre","text",n.name,v=>n.name=v.trim()||n.name,"nm-"+n.id),
       inp("Turno","text",n.shift,v=>n.shift=v.trim(),"sh-"+n.id),
@@ -665,7 +677,7 @@ function renderSettings(){
 let lastBlob=null,lastName="";
 /** Estado de la imagen: niñera (o ninguna), mes y modo. Navega sin tocar el mes de la pantalla */
 const IMG={n:null,y:0,m:0,modo:"horas"};
-function showImage(n){IMG.n=n||null;IMG.y=view.y;IMG.m=view.m;IMG.modo=n?"horas":"cal";pintarImagen()}
+function showImage(n){IMG.n=n||null;IMG.y=view.y;IMG.m=view.m;IMG.modo=n&&!PRIV?"horas":"cal";pintarImagen()}
 function pintarImagen(){
   $("ovtitle").textContent=MONTHS[IMG.m]+" "+IMG.y;
   $("ovseg").hidden=!IMG.n;
@@ -755,6 +767,15 @@ $("ovprev").onclick=()=>{IMG.m--;if(IMG.m<0){IMG.m=11;IMG.y--}pintarImagen()};
 $("ovnext").onclick=()=>{IMG.m++;if(IMG.m>11){IMG.m=0;IMG.y++}pintarImagen()};
 $("ovseg").addEventListener("click",e=>{const b=e.target.closest("button[data-modo]");if(!b)return;IMG.modo=b.dataset.modo;pintarImagen()});
 $("calimg").onclick=()=>showImage(null);
+const OJO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const OJO_NO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+function pintarOjo(){
+  document.body.classList.toggle("privado",PRIV);
+  const b=$("eye");b.innerHTML=PRIV?OJO_NO:OJO;b.setAttribute("aria-pressed",String(PRIV));
+  b.title=PRIV?"Mostrar importes":"Ocultar importes";b.setAttribute("aria-label",b.title);
+}
+$("eye").onclick=()=>{PRIV=!PRIV;try{localStorage.setItem("nin.privado",PRIV?"1":"0")}catch(e){}pintarOjo();$("settings").dataset.built="";render();toast(PRIV?"Importes ocultos":"Importes visibles")};
+pintarOjo();
 $("ovclose").onclick=()=>{$("overlay").hidden=true};
 $("overlay").addEventListener("click",e=>{if(e.target.id==="overlay")$("overlay").hidden=true});
 $("ovshare").onclick=async()=>{
