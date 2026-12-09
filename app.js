@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.4.2";
+  const APP_VERSION = "1.5.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -87,7 +87,7 @@
         ventanaNavidad: { desde: "12-20", hasta: "01-07" },
         cuposPorAnio: {}
       },
-      custodia: { base: null, cambios: [], excepciones: {} },
+      custodia: { base: null, cambios: [], excepciones: {}, dias: {}, reglasEscolares: {} },
       vacaciones: {},
       notas: {}
     };
@@ -109,6 +109,8 @@
     d.custodia.base = cu.base && cu.base.lunes ? { lunes: mondayOf(cu.base.lunes), sinNinos: !!cu.base.sinNinos } : null;
     d.custodia.cambios = Array.isArray(cu.cambios) ? cu.cambios.filter((x) => x && x.lunes).map((x) => ({ lunes: mondayOf(x.lunes), sinNinos: !!x.sinNinos })) : [];
     d.custodia.excepciones = cu.excepciones && typeof cu.excepciones === "object" ? cu.excepciones : {};
+    d.custodia.dias = cu.dias && typeof cu.dias === "object" ? cu.dias : {};
+    d.custodia.reglasEscolares = cu.reglasEscolares && typeof cu.reglasEscolares === "object" ? cu.reglasEscolares : {};
     d.vacaciones = raw.vacaciones && typeof raw.vacaciones === "object" ? raw.vacaciones : {};
     d.notas = raw.notas && typeof raw.notas === "object" ? raw.notas : {};
     return d;
@@ -175,24 +177,100 @@
       return t === "vacaciones" || t === "no_lectivo";
     }
 
-    /* --- Semanas sin niños: 3 niveles de prioridad --- */
-    function reglaSemana(lunes, custodia) {
-      const reglas = [];
-      if (custodia.base) reglas.push(custodia.base);
-      for (const c of custodia.cambios || []) reglas.push(c);
-      let activa = null;
-      for (const r of reglas) {
-        if (r.lunes <= lunes && (!activa || r.lunes > activa.lunes)) activa = r;
+    /* --- Niños: prioridad día a mano > semana a mano > regla de vacaciones escolares > cambio desde fecha > alternancia estándar --- */
+    function reglaActiva(lunes, custodia) {
+      let activa = null, esBase = false;
+      if (custodia.base && custodia.base.lunes <= lunes) { activa = custodia.base; esBase = true; }
+      for (const c of custodia.cambios || []) {
+        if (c.lunes <= lunes && (!activa || c.lunes >= activa.lunes)) { activa = c; esBase = false; }
       }
-      if (!activa) return null;
-      const semanas = Math.round(diffDays(activa.lunes, lunes) / 7);
-      return semanas % 2 === 0 ? activa.sinNinos : !activa.sinNinos;
+      return activa ? { regla: activa, esBase } : null;
     }
-    /** { sin: true | false | null, manual: boolean } */
-    function semana(lunes, custodia) {
+    function reglaSemana(lunes, custodia) {
+      const a = reglaActiva(lunes, custodia);
+      if (!a) return null;
+      const semanas = Math.round(diffDays(a.regla.lunes, lunes) / 7);
+      return semanas % 2 === 0 ? a.regla.sinNinos : !a.regla.sinNinos;
+    }
+
+    /* Periodos de vacaciones escolares, calculados con el calendario escolar cargado */
+    const VENTANAS = {
+      navidad: { nombre: "Navidad", desde: (y) => y + "-12-10", hasta: (y) => (y + 1) + "-01-20" },
+      semanasanta: { nombre: "Semana Santa", desde: (y) => y + "-03-10", hasta: (y) => y + "-04-30" },
+      verano: { nombre: "Verano", desde: (y) => y + "-06-05", hasta: (y) => y + "-09-20" }
+    };
+    const cachePeriodos = {};
+    function periodoEscolar(tipo, anio) {
+      const k = tipo + anio;
+      if (k in cachePeriodos) return cachePeriodos[k];
+      const v = VENTANAS[tipo];
+      let mejor = null, cur = null;
+      for (let d = v.desde(anio); d <= v.hasta(anio); d = addDays(d, 1)) {
+        const libre = sinCole(d) || dow(d) >= 5 || esFestivo(d);
+        if (libre) {
+          if (!cur) cur = { desde: d, hasta: d, cole: 0 };
+          cur.hasta = d;
+          if (sinCole(d)) cur.cole++;
+        } else if (cur) {
+          if (cur.cole > 0 && (!mejor || cur.cole > mejor.cole)) mejor = cur;
+          cur = null;
+        }
+      }
+      if (cur && cur.cole > 0 && (!mejor || cur.cole > mejor.cole)) mejor = cur;
+      if (mejor && mejor.cole < 3) mejor = null;
+      if (mejor) {
+        mejor.tipo = tipo;
+        mejor.nombre = v.nombre;
+        mejor.anio = anio;
+        mejor.dias = diffDays(mejor.desde, mejor.hasta) + 1;
+        const primera = Math.floor(mejor.dias / 2);
+        mejor.finPrimera = addDays(mejor.desde, primera - 1);
+        mejor.inicioSegunda = addDays(mejor.desde, primera);
+      }
+      cachePeriodos[k] = mejor;
+      return mejor;
+    }
+    /** ¿Qué dice la regla de vacaciones escolares para este día? null si no aplica. */
+    function reglaVacaciones(s, custodia) {
+      const reglas = custodia.reglasEscolares || {};
+      for (const tipo of Object.keys(VENTANAS)) {
+        const r = reglas[tipo];
+        if (!r || r.modo !== "mitades") continue;
+        const y = yearOf(s);
+        for (const anio of tipo === "navidad" ? [y, y - 1] : [y]) {
+          const p = periodoEscolar(tipo, anio);
+          if (!p || s < p.desde || s > p.hasta) continue;
+          const primera = s <= p.finPrimera;
+          const par = p.anio % 2 === 0;
+          const conmigoPrimera = par ? r.paresPrimera !== false : r.paresPrimera === false;
+          const conmigo = primera ? conmigoPrimera : !conmigoPrimera;
+          return { sin: !conmigo, periodo: p, mitad: primera ? "primera" : "segunda" };
+        }
+      }
+      return null;
+    }
+    /** Estado de un día: { sin: true | false | null, fuente, texto } */
+    function estadoDia(s, custodia) {
+      const dias = custodia.dias || {};
+      if (Object.prototype.hasOwnProperty.call(dias, s)) return { sin: !!dias[s], fuente: "dia", manual: true, texto: "cambiado a mano (solo ese día)" };
+      const lunes = mondayOf(s);
       const exc = custodia.excepciones || {};
-      if (Object.prototype.hasOwnProperty.call(exc, lunes)) return { sin: !!exc[lunes], manual: true };
-      return { sin: reglaSemana(lunes, custodia), manual: false };
+      if (Object.prototype.hasOwnProperty.call(exc, lunes)) return { sin: !!exc[lunes], fuente: "semana", manual: true, texto: "cambiado a mano (toda la semana)" };
+      const rv = reglaVacaciones(s, custodia);
+      if (rv) return { sin: rv.sin, fuente: "vacaciones", manual: false, texto: rv.periodo.nombre + " " + rv.periodo.anio + ", " + rv.mitad + " mitad" };
+      const a = reglaActiva(lunes, custodia);
+      if (!a) return { sin: null, fuente: null, manual: false, texto: "sin datos de custodia" };
+      return { sin: reglaSemana(lunes, custodia), fuente: a.esBase ? "base" : "cambio", manual: false, texto: a.esBase ? "alternancia estándar" : "alternancia desde el " + a.regla.lunes };
+    }
+    /** Compatibilidad: estado de la semana según su lunes */
+    function semana(lunes, custodia) {
+      const e = estadoDia(lunes, custodia);
+      return { sin: e.sin, manual: e.manual };
+    }
+    /** Día que hay que cubrir: sin cole, con niños y trabajando */
+    function aCubrir(s, datos) {
+      if (!esLaborable(s) || datos.vacaciones[s] || !sinCole(s)) return false;
+      return estadoDia(s, datos.custodia).sin === false;
     }
 
     /* --- Bolsas --- */
@@ -269,6 +347,11 @@
       const finVentana = (anio + 1) + "-" + datos.config.ventanaNavidad.hasta;
       if (n.disponibles > 0 && hoy <= finVentana && anio >= anioActual - 1) {
         out.push({ nivel: "info", texto: "Tienes " + plural(n.disponibles, "día", "días") + " de Navidad de " + anio + " para usar entre el " + fmtMD(datos.config.ventanaNavidad.desde) + " y el " + fmtMD(datos.config.ventanaNavidad.hasta) + "." });
+      }
+      const cubrir = [];
+      for (let d = (anio === anioActual ? hoy : anio + "-01-01"); d <= anio + "-12-31"; d = addDays(d, 1)) if (d > hoy && aCubrir(d, datos)) cubrir.push(d);
+      if (cubrir.length) {
+        out.push({ nivel: "warn", texto: plural(cubrir.length, "día sin cole con niños en que trabajas", "días sin cole con niños en que trabajas") + " (" + cubrir.slice(0, 4).map((x) => fechaCorta(x)).join(", ") + (cubrir.length > 4 ? "…" : "") + "). Cúbrelos con vacaciones o con ayuda." });
       }
       if (s.noCuentan.length) {
         out.push({ nivel: "warn", texto: plural(s.noCuentan.length, "día marcado cae", "días marcados caen") + " en festivo o fin de semana y no " + (s.noCuentan.length === 1 ? "cuenta" : "cuentan") + ": " + s.noCuentan.map((x) => fechaCorta(x)).join(", ") + "." });
@@ -356,7 +439,7 @@
       return out;
     }
 
-    return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, anioNavidad, cupos, anioImputacion, saldo, avisos, periodos, puentes };
+    return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, estadoDia, reglaVacaciones, periodoEscolar, aCubrir, VENTANAS, anioNavidad, cupos, anioImputacion, saldo, avisos, periodos, puentes };
   }
 
   function fmtMD(md) {
@@ -624,9 +707,45 @@
     }
   }
 
+  /* Deshacer: por cada cambio se guardan las operaciones inversas */
+  const DESHACER = [];
+  function leerRuta(d, p) {
+    let o = d;
+    for (const k of p) {
+      if (o === null || typeof o !== "object" || !Object.prototype.hasOwnProperty.call(o, k)) return undefined;
+      o = o[k];
+    }
+    return o;
+  }
+  function inversas(ops) {
+    let d = clone(ST.datos);
+    const inv = [];
+    for (const op of ops) {
+      const prev = op.p.length ? leerRuta(d, op.p) : d;
+      inv.unshift(prev === undefined ? { k: "del", p: op.p.slice() } : { k: "set", p: op.p.slice(), v: clone(prev) });
+      d = aplicarOp(d, op);
+    }
+    return inv;
+  }
+  function deshacer() {
+    const u = DESHACER.pop();
+    if (!u) {
+      toast("No hay nada que deshacer.");
+      return;
+    }
+    cambiar(u.inv.map((o) => clone(o)), "deshace: " + u.mensaje, { sinDeshacer: true });
+    if (!$("ninosModal").classList.contains("hidden")) pintarNinos();
+    toast("Cambio deshecho.");
+  }
+
   /** Registra cambios: se ven al momento y se suben a GitHub en segundo plano. */
-  function cambiar(ops, mensaje) {
+  function cambiar(ops, mensaje, opciones) {
     if (!ops.length) return;
+    if (!(opciones && opciones.sinDeshacer)) {
+      DESHACER.push({ inv: inversas(ops), mensaje });
+      if (DESHACER.length > 50) DESHACER.shift();
+      ST.ultimoCambio = Date.now();
+    }
     for (const op of ops) op.m = mensaje;
     ST.ops.push(...ops);
     if (!conectado() && ST.ops.length > 3000) {
@@ -705,7 +824,8 @@
       return;
     }
     if (UI.tool === "semana") {
-      alternarSemana(s);
+      render();
+      abrirNinos(s);
       return;
     }
     if (UI.rango) {
@@ -773,17 +893,84 @@
     toast(partes.join(" "), partes.length > 1 ? "warn" : "");
   }
 
-  function alternarSemana(s) {
-    const lunes = mondayOf(s);
+  /* ------------------------------------------------------------------------
+     Hoja «Niños»: cambiar días, semanas, periodos o la alternancia
+     ------------------------------------------------------------------------ */
+  const NINOS = { dia: null, periodoSin: true };
+
+  function abrirNinos(s) {
+    NINOS.dia = s;
+    $("nDesde").value = s;
+    $("nHasta").value = s;
+    pintarNinos();
+    $("ninosModal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+  }
+  function cerrarNinos() {
+    $("ninosModal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+  }
+  function txtSin(sin) {
+    return sin ? "SIN niños" : "CON niños";
+  }
+  function pintarNinos() {
+    const s = NINOS.dia;
+    if (!s) return;
+    const M = ST.motor, cu = ST.datos.custodia;
+    const ed = M.estadoDia(s, cu);
+    const lunes = mondayOf(s), domingo = addDays(lunes, 6);
+    $("ninosTitle").textContent = "Niños · " + cap(fechaCorta(s, true));
+    const box = $("nEstado");
+    box.className = "estado-box" + (ed.sin === true ? " y" : "");
+    box.innerHTML = ed.sin === null
+      ? "<b>Sin datos de custodia para este día.</b><br>Define la alternancia estándar en Ajustes o marca el día aquí."
+      : "<b>" + cap(fechaLarga(s)) + ": " + txtSin(ed.sin) + "</b><br>Motivo: " + esc(ed.texto) + ".";
+    const destino = ed.sin !== true;
+    const bDia = $("nDia");
+    bDia.className = "choice" + (destino ? " y" : "");
+    bDia.innerHTML = "<b>Solo este día</b>" + fechaCorta(s) + " → " + txtSin(destino);
+    const semActual = M.estadoDia(lunes, cu).sin;
+    const destinoSem = semActual !== true;
+    const bSem = $("nSemana");
+    bSem.className = "choice" + (destinoSem ? " y" : "");
+    bSem.innerHTML = "<b>Toda la semana</b>" + fechaCorta(lunes) + " – " + fechaCorta(domingo) + " → " + txtSin(destinoSem);
+    bSem.dataset.sin = destinoSem;
+    bDia.dataset.sin = destino;
+    const regla = M.reglaSemana(lunes, cu);
+    const cambioSin = regla === null ? true : !regla;
+    const bC = $("nCambio");
+    bC.className = "choice wide" + (cambioSin ? " y" : "");
+    bC.innerHTML = "<b>Desde la semana del " + fechaCorta(lunes, true) + "</b>esa semana " + txtSin(cambioSin) + ", la siguiente " + txtSin(!cambioSin) + ", y así alternando";
+    bC.dataset.sin = cambioSin;
+    document.querySelectorAll(".seg-opt").forEach((b) => b.classList.toggle("on", String(NINOS.periodoSin) === b.dataset.nper));
+    const manualDia = Object.prototype.hasOwnProperty.call(cu.dias || {}, s);
+    const manualSem = Object.prototype.hasOwnProperty.call(cu.excepciones || {}, lunes);
+    const diasSemManual = Object.keys(cu.dias || {}).some((d) => d >= lunes && d <= domingo);
+    $("nRestaurarBox").classList.toggle("hidden", !(manualDia || manualSem || diasSemManual));
+  }
+
+  /** Marca un rango de días con o sin niños; si coincide con lo automático, quita el cambio manual */
+  function opsNinosRango(a, b, sin) {
     const cu = ST.datos.custodia;
-    const actual = ST.motor.semana(lunes, cu);
-    const regla = ST.motor.reglaSemana(lunes, cu);
-    const nuevo = !(actual.sin === true);
-    let op;
-    if (actual.manual && regla === nuevo) op = { k: "del", p: ["custodia", "excepciones", lunes] };
-    else op = { k: "set", p: ["custodia", "excepciones", lunes], v: nuevo };
-    cambiar([op], "semana " + lunes + (nuevo ? " sin niños" : " con niños"));
-    toast("Semana del " + fechaCorta(lunes, true) + ": " + (nuevo ? "SIN niños" : "CON niños") + (op.k === "del" ? " (vuelve a la alternancia)" : " (cambio solo para esa semana)") + ".");
+    const ops = [];
+    const sinDias = Object.assign({}, cu, { dias: {} });
+    for (let d = a; d <= b; d = addDays(d, 1)) {
+      const auto = ST.motor.estadoDia(d, sinDias).sin;
+      const tiene = Object.prototype.hasOwnProperty.call(cu.dias || {}, d);
+      if (auto === sin) {
+        if (tiene) ops.push({ k: "del", p: ["custodia", "dias", d] });
+      } else if (!tiene || cu.dias[d] !== sin) ops.push({ k: "set", p: ["custodia", "dias", d], v: sin });
+    }
+    return ops;
+  }
+  function aplicarNinos(ops, mensaje, aviso) {
+    if (!ops.length) {
+      toast("No hay nada que cambiar: ya estaba así.");
+      return;
+    }
+    cambiar(ops, mensaje);
+    pintarNinos();
+    toast(aviso, "", true);
   }
 
   /* ------------------------------------------------------------------------
@@ -799,6 +986,7 @@
     if (UI.vista === "periodos") renderPeriodos();
     if (UI.vista === "puentes") renderPuentes();
     if (UI.vista === "ajustes") renderAjustes();
+    if (UI.vista === "resumen") renderResumen();
   }
 
   function renderCabecera() {
@@ -847,8 +1035,28 @@
       tarjeta("nav", "★ Navidad (Special)", fmtMD(v.desde).replace(" de ", " ") + " – " + fmtMD(v.hasta).replace(" de ", " "), s.navidad);
   }
 
+  function avisosOficiales() {
+    const out = [];
+    const of = ST.oficial;
+    if (!of) return out;
+    const hoy = todayStr();
+    const y = yearOf(hoy);
+    const fest = Object.keys(of.festivos || {});
+    if (hoy.slice(5) >= "10-01" && !fest.some((d) => yearOf(d) === y + 1)) {
+      out.push({ nivel: "info", texto: "Faltan los festivos de " + (y + 1) + ". Suelen publicarse en octubre: pide a Claude que los cargue." });
+    }
+    if (!fest.some((d) => yearOf(d) === y)) {
+      out.push({ nivel: "bad", texto: "No hay festivos cargados de " + y + ": las cuentas de días no son fiables. Pide a Claude que los cargue." });
+    }
+    const esc0 = (of.escolar || []).map((e) => e.desde);
+    if (hoy.slice(5) >= "05-01" && !esc0.some((d) => d >= y + "-09-01")) {
+      out.push({ nivel: "info", texto: "Falta el calendario escolar " + y + "-" + (y + 1) + ". Suele publicarse en primavera: pide a Claude que lo cargue." });
+    }
+    return out;
+  }
+
   function renderAvisos() {
-    const av = ST.motor.avisos(UI.anio, ST.datos, todayStr());
+    const av = ST.motor.avisos(UI.anio, ST.datos, todayStr()).concat(avisosOficiales());
     $("alertasCard").classList.toggle("hidden", av.length === 0);
     $("alertas").innerHTML = av.map((a) => '<li class="' + a.nivel + '">' + esc(a.texto) + "</li>").join("");
   }
@@ -887,6 +1095,7 @@
       const esActual = hoy.slice(0, 7) === primero.slice(0, 7);
       // Resumen del mes: laborables, vacaciones (cualquier estado) y lo que queda por trabajar
       let lab = 0, vac = 0, festSemana = 0;
+      const cubrir = [];
       const porEstado = { aprobado: 0, pendiente: 0, plan: 0 };
       const festNombres = [];
       for (let d = primero; d <= ultimo; d = addDays(d, 1)) {
@@ -897,6 +1106,7 @@
         }
         if (!M.esLaborable(d)) continue;
         lab++;
+        if (M.aCubrir(d, D)) cubrir.push(d);
         const vv = D.vacaciones[d];
         if (vv) { vac++; porEstado[vv.estado] = (porEstado[vv.estado] || 0) + 1; }
       }
@@ -907,18 +1117,22 @@
         '<span class="mstat f' + (festSemana ? " on" : "") + '" title="' + esc(festNombres.length ? "Festivos: " + festNombres.join("; ") : "Sin festivos este mes") + '">Fest ' + festSemana + "</span>" +
         '<span class="mstat v' + (vac ? " on" : "") + '" title="' + esc(tituloVac) + '">Vac ' + vac + "</span>" +
         '<span class="mstat t" title="Laborables menos vacaciones: días que trabajas">Trab ' + (lab - vac) + "</span>" +
+        '<span class="mstat c' + (cubrir.length ? " on" : "") + '" title="' + esc(cubrir.length ? "Sin cole, con niños y trabajando: " + cubrir.map((x) => fechaCorta(x)).join(", ") : "Ningún día sin cole con niños en que trabajes") + '">Cubrir ' + cubrir.length + "</span>" +
         "</span>";
       html += '<div class="dow">' + CABECERA.map((c) => "<span>" + c + "</span>").join("") + "</div>";
       for (let lunes = mondayOf(primero); lunes <= ultimo; lunes = addDays(lunes, 7)) {
-        const sem = M.semana(lunes, D.custodia);
-        html += '<div class="week' + (sem.sin === true ? " free" : "") + (sem.manual ? " exc" : "") + '">';
+        html += '<div class="week">';
         for (let i = 0; i < 7; i++) {
           const s = addDays(lunes, i);
+          const ed = M.estadoDia(s, D.custodia);
           if (s < primero || s > ultimo) {
-            html += '<button class="day" type="button" disabled tabindex="-1" aria-hidden="true"></button>';
+            html += '<button class="day' + (ed.sin === true ? " free" : "") + '" type="button" disabled tabindex="-1" aria-hidden="true"></button>';
             continue;
           }
           const cls = ["day"];
+          if (ed.sin === true) cls.push("free");
+          if (ed.manual) cls.push("cmanual");
+          if (M.aCubrir(s, D)) cls.push("cubrir");
           if (i >= 5) cls.push("wkd");
           if (fest[s]) cls.push("hol");
           if (info[s]) cls.push("info");
@@ -949,6 +1163,8 @@
     const btn = $("dayAction");
     const s = UI.sel;
     btn.classList.add("hidden");
+    $("dayNinos").classList.toggle("hidden", !s);
+    if (s) $("dayNinos").dataset.d = s;
     if (!s) {
       el.innerHTML = UI.tool === "ver"
         ? "<b>Toca o señala un día para ver sus detalles.</b><div class='tags'>Para planificar vacaciones usa «＋ Añadir vacaciones».</div>"
@@ -957,9 +1173,10 @@
     }
     const M = ST.motor, D = ST.datos;
     const tags = [];
-    const sem = M.semana(mondayOf(s), D.custodia);
-    if (sem.sin === true) tags.push('<span class="tag y">Semana sin niños' + (sem.manual ? " (cambiada a mano)" : "") + "</span>");
-    else if (sem.sin === false) tags.push('<span class="tag">Semana con niños' + (sem.manual ? " (cambiada a mano)" : "") + "</span>");
+    const ed = M.estadoDia(s, D.custodia);
+    if (ed.sin === true) tags.push('<span class="tag y">Sin niños · ' + esc(ed.texto) + "</span>");
+    else if (ed.sin === false) tags.push('<span class="tag">Con niños · ' + esc(ed.texto) + "</span>");
+    if (M.aCubrir(s, D)) tags.push('<span class="tag c">Sin cole, con niños y trabajas: hay que cubrirlo</span>');
     const f = ST.oficial && ST.oficial.festivos && ST.oficial.festivos[s];
     if (f) tags.push('<span class="tag h">Festivo ' + ({ nacional: "nacional", autonomico: "de la Comunidad", local: "local de Madrid" }[f.ambito] || "") + ": " + esc(f.nombre) + "</span>");
     const inf = ST.oficial && ST.oficial.informativos && ST.oficial.informativos[s];
@@ -1192,7 +1409,7 @@
   function resumenSemanas(inicio, fin) {
     let sin = 0, con = 0, desconocido = 0;
     for (let d = inicio; d <= fin; d = addDays(d, 1)) {
-      const r = ST.motor.semana(mondayOf(d), ST.datos.custodia).sin;
+      const r = ST.motor.estadoDia(d, ST.datos.custodia).sin;
       if (r === true) sin++;
       else if (r === false) con++;
       else desconocido++;
@@ -1208,8 +1425,51 @@
     return n;
   }
 
+  function fechaPortal(s) {
+    return s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4);
+  }
+  function renderPortal(lista) {
+    const hoy = todayStr();
+    const porPedir = lista.filter((p) => p.estado === "plan" && p.fin >= hoy);
+    const box = $("portalBox");
+    if (!porPedir.length) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    const total = porPedir.reduce((n, p) => n + p.laborables, 0);
+    $("portalTitulo").textContent = "Por pedir en el portal: " + plural(porPedir.length, "solicitud", "solicitudes") + ", " + plural(total, "día", "días");
+    $("portalLista").innerHTML = porPedir.map((p, i) =>
+      "<li><span><b>" + (p.bolsa === "navidad" ? "Special" : "STD") + "</b> · del " + fechaPortal(p.inicio) + " al " + fechaPortal(p.fin) + " · " + plural(p.laborables, "día", "días") + "</span>" +
+      '<button class="ghost-btn dark small" type="button" data-pedido="' + i + '">Ya lo he pedido</button></li>').join("");
+    $("portalLista").querySelectorAll("[data-pedido]").forEach((b) => b.addEventListener("click", () => {
+      const p = porPedir[Number(b.dataset.pedido)];
+      cambiar(p.fechas.map((d) => ({ k: "set", p: ["vacaciones", d], v: Object.assign({}, ST.datos.vacaciones[d], { estado: "pendiente" }) })), "pedido " + p.inicio);
+      toast("Marcado como pedido: del " + fechaPortal(p.inicio) + " al " + fechaPortal(p.fin) + ".");
+    }));
+    $("portalTexto").value = porPedir.map((p) => (p.bolsa === "navidad" ? "Special" : "STD") + "\t" + fechaPortal(p.inicio) + "\t" + fechaPortal(p.fin) + "\t" + p.laborables).join("\n");
+    $("portalTodos").onclick = () => {
+      const ops = [];
+      for (const p of porPedir) for (const d of p.fechas) ops.push({ k: "set", p: ["vacaciones", d], v: Object.assign({}, ST.datos.vacaciones[d], { estado: "pendiente" }) });
+      cambiar(ops, "pedidos todos");
+      toast("Todas las solicitudes marcadas como pedidas.");
+    };
+    $("portalCopiar").onclick = async () => {
+      const texto = porPedir.map((p) => (p.bolsa === "navidad" ? "Special" : "STD") + ": del " + fechaPortal(p.inicio) + " al " + fechaPortal(p.fin) + " (" + plural(p.laborables, "día", "días") + ")").join("\n");
+      try {
+        await navigator.clipboard.writeText(texto);
+        toast("Lista copiada.");
+      } catch (e) {
+        $("portalTexto").classList.remove("hidden");
+        $("portalTexto").select();
+        toast("Selecciónala y cópiala desde el cuadro.", "warn");
+      }
+    };
+  }
+
   function renderPeriodos() {
     const lista = ST.motor.periodos(UI.anio, ST.datos);
+    renderPortal(lista);
     const cont = $("periodosList");
     if (!lista.length) {
       cont.innerHTML = '<div class="empty">No hay vacaciones asignadas a ' + UI.anio + ".</div>";
@@ -1280,6 +1540,55 @@
     });
   }
 
+  function statsMes(anio, m) {
+    const M = ST.motor, D = ST.datos;
+    const fest = (ST.oficial && ST.oficial.festivos) || {};
+    const r = { lab: 0, fest: 0, vac: 0, aprobado: 0, pendiente: 0, plan: 0, trab: 0, cubrir: 0, sinNinos: 0, sinColeLab: 0 };
+    const primero = anio + "-" + String(m + 1).padStart(2, "0") + "-01";
+    const dias = new Date(Date.UTC(anio, m + 1, 0)).getUTCDate();
+    for (let i = 0; i < dias; i++) {
+      const d = addDays(primero, i);
+      if (M.estadoDia(d, D.custodia).sin === true) r.sinNinos++;
+      if (fest[d] && dow(d) < 5) r.fest++;
+      if (!M.esLaborable(d)) continue;
+      r.lab++;
+      if (M.sinCole(d)) r.sinColeLab++;
+      const v = D.vacaciones[d];
+      if (v) { r.vac++; r[v.estado]++; }
+      if (M.aCubrir(d, D)) r.cubrir++;
+    }
+    r.trab = r.lab - r.vac;
+    return r;
+  }
+
+  function renderResumen() {
+    const anio = UI.anio;
+    const filas = [];
+    const tot = { lab: 0, fest: 0, vac: 0, aprobado: 0, pendiente: 0, plan: 0, trab: 0, cubrir: 0, sinNinos: 0, sinColeLab: 0 };
+    for (let m = 0; m < 12; m++) {
+      const r = statsMes(anio, m);
+      for (const k of Object.keys(tot)) tot[k] += r[k];
+      filas.push(r);
+    }
+    const maxVac = Math.max(1, ...filas.map((r) => r.vac));
+    const s = ST.motor.saldo(anio, ST.datos, todayStr());
+    const cupo = s.ordinaria.cupo + s.navidad.cupo;
+    const usados = s.ordinaria.asignados + s.navidad.asignados;
+    $("resumenTarjetas").innerHTML =
+      '<div class="kpi"><b>' + tot.lab + "</b><span>días laborables</span></div>" +
+      '<div class="kpi"><b>' + tot.fest + "</b><span>festivos entre semana</span></div>" +
+      '<div class="kpi"><b>' + usados + " / " + cupo + "</b><span>vacaciones asignadas a " + anio + "</span></div>" +
+      '<div class="kpi"><b>' + tot.trab + "</b><span>días de trabajo (" + (tot.lab ? Math.round((tot.trab / tot.lab) * 100) : 0) + "% de los laborables)</span></div>" +
+      '<div class="kpi' + (tot.cubrir ? " warn" : "") + '"><b>' + tot.cubrir + "</b><span>días a cubrir (sin cole, con niños, trabajando)</span></div>";
+    const celdaVac = (r) =>
+      '<td class="vac"><div class="vbar"><span class="a" style="width:' + (r.aprobado / maxVac) * 100 + '%"></span><span class="p" style="width:' + (r.pendiente / maxVac) * 100 + '%"></span><span class="l" style="width:' + (r.plan / maxVac) * 100 + '%"></span></div><b>' + r.vac + "</b>" +
+      (r.vac ? '<small>' + [r.aprobado ? r.aprobado + " aprob." : "", r.pendiente ? r.pendiente + " ped." : "", r.plan ? r.plan + " por pedir" : ""].filter(Boolean).join(" · ") + "</small>" : "") + "</td>";
+    $("resumenTabla").innerHTML =
+      "<thead><tr><th>Mes</th><th>Lab</th><th>Fest</th><th>Vacaciones</th><th>Trab</th><th>Sin cole*</th><th>Sin niños**</th><th>Cubrir</th></tr></thead><tbody>" +
+      filas.map((r, m) => "<tr" + (todayStr().slice(0, 7) === anio + "-" + String(m + 1).padStart(2, "0") ? ' class="actual"' : "") + "><td>" + cap(MESES[m]) + "</td><td>" + r.lab + "</td><td>" + r.fest + "</td>" + celdaVac(r) + "<td>" + r.trab + "</td><td>" + r.sinColeLab + "</td><td>" + r.sinNinos + '</td><td class="' + (r.cubrir ? "cub" : "") + '">' + r.cubrir + "</td></tr>").join("") +
+      '</tbody><tfoot><tr><td>Total</td><td>' + tot.lab + "</td><td>" + tot.fest + "</td>" + celdaVac(tot).replace('<div class="vbar">', '<div class="vbar" style="display:none">') + "<td>" + tot.trab + "</td><td>" + tot.sinColeLab + "</td><td>" + tot.sinNinos + '</td><td class="' + (tot.cubrir ? "cub" : "") + '">' + tot.cubrir + "</td></tr></tfoot>";
+  }
+
   function renderPuentes() {
     const hoy = todayStr();
     const todos = ST.motor.puentes(UI.anio);
@@ -1347,17 +1656,72 @@
       (DIAG.errores.length ? "<br>Errores: " + DIAG.errores.map(esc).join(" | ") : "") + "</small>";
 
     const cu = ST.datos.custodia;
-    $("custodiaBase").innerHTML = cu.base
-      ? "Alternancia estándar: la semana del <b>" + fechaCorta(cu.base.lunes, true) + "</b> es " + (cu.base.sinNinos ? "SIN niños" : "CON niños") + " y a partir de ahí se alterna cada semana (ciclo de 14 días)."
-      : "No hay alternancia estándar definida. Añade un cambio desde una fecha para empezar.";
+    if (!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".custodia-card"))) {
+      $("baseFecha").value = cu.base ? cu.base.lunes : "";
+      $("baseEstado").value = cu.base && !cu.base.sinNinos ? "false" : "true";
+    }
+    $("custodiaBase").textContent = cu.base
+      ? "Ahora: la semana del " + fechaCorta(cu.base.lunes, true) + " es " + txtSin(cu.base.sinNinos) + " y a partir de ahí se alterna cada semana. Antes de esa fecha no se pinta nada."
+      : "No hay alternancia estándar: elige una semana de referencia.";
+
+    // Reglas de vacaciones escolares
+    const reglas = cu.reglasEscolares || {};
+    const hoy = todayStr();
+    $("reglasEscolares").innerHTML = Object.keys(ST.motor.VENTANAS).map((tipo) => {
+      const r = Object.assign({ modo: "alternancia", paresPrimera: true }, reglas[tipo]);
+      const nombre = ST.motor.VENTANAS[tipo].nombre;
+      let detalle = "";
+      if (r.modo === "mitades") {
+        const lista = [];
+        for (let y = yearOf(hoy) - 1; y <= yearOf(hoy) + 1; y++) {
+          const p = ST.motor.periodoEscolar(tipo, y);
+          if (!p || p.hasta < hoy) continue;
+          const conmigoPrimera = p.anio % 2 === 0 ? r.paresPrimera : !r.paresPrimera;
+          lista.push(nombre + " " + p.anio + (tipo === "navidad" ? "-" + String(p.anio + 1).slice(2) : "") + ": " +
+            '<span class="tramo ' + (conmigoPrimera ? "c" : "y") + '">' + rangoTexto(p.desde, p.finPrimera) + " " + (conmigoPrimera ? "con niños" : "sin niños") + "</span> " +
+            '<span class="tramo ' + (conmigoPrimera ? "y" : "c") + '">' + rangoTexto(p.inicioSegunda, p.hasta) + " " + (conmigoPrimera ? "sin niños" : "con niños") + "</span>");
+        }
+        detalle = lista.length ? lista.join("<br>") : "Aún no está cargado el calendario escolar de las próximas " + nombre.toLowerCase() + ".";
+      } else {
+        detalle = "Sigue la alternancia semanal.";
+      }
+      return '<div class="regla"><div class="regla-head"><span>' + nombre + "</span>" +
+        '<select data-regla="' + tipo + '" data-campo="modo" aria-label="Reparto en ' + nombre + '">' +
+        '<option value="alternancia"' + (r.modo !== "mitades" ? " selected" : "") + ">Sigue la alternancia</option>" +
+        '<option value="mitades"' + (r.modo === "mitades" ? " selected" : "") + ">Por mitades</option></select></div>" +
+        (r.modo === "mitades"
+          ? '<div class="hint">Los años pares tengo a los niños la <select data-regla="' + tipo + '" data-campo="pares" aria-label="Mitad de los años pares">' +
+            '<option value="primera"' + (r.paresPrimera ? " selected" : "") + ">primera mitad</option>" +
+            '<option value="segunda"' + (!r.paresPrimera ? " selected" : "") + ">segunda mitad</option></select> (los impares, la otra).</div>"
+          : "") +
+        '<div class="hint">' + detalle + "</div></div>";
+    }).join("");
+
     const cambios = (cu.cambios || []).slice().sort((x, y) => (x.lunes < y.lunes ? -1 : 1));
     $("cambiosList").innerHTML = cambios.length
-      ? cambios.map((c) => "<li><span>Desde el " + fechaCorta(c.lunes, true) + ": esa semana " + (c.sinNinos ? "SIN niños" : "CON niños") + '</span><button class="link-btn" type="button" data-del-cambio="' + c.lunes + '">Quitar</button></li>').join("")
-      : '<li class="empty-li">Ningún cambio de alternancia.</li>';
-    const exc = Object.entries(cu.excepciones || {}).sort(([x], [y]) => (x < y ? -1 : 1));
-    $("excepcionesList").innerHTML = exc.length
-      ? exc.map(([l, v]) => "<li><span>Semana del " + fechaCorta(l, true) + ": " + (v ? "SIN niños" : "CON niños") + '</span><button class="link-btn" type="button" data-del-exc="' + l + '">Restaurar</button></li>').join("")
-      : '<li class="empty-li">Ninguna semana cambiada a mano.</li>';
+      ? cambios.map((c) => "<li><span>Desde el " + fechaCorta(c.lunes, true) + ": esa semana " + txtSin(c.sinNinos) + ' y alternando</span><button class="link-btn" type="button" data-del-cambio="' + c.lunes + '">Quitar</button></li>').join("")
+      : '<li class="empty-li">Ninguno. Se añaden desde «Niños…» al tocar un día.</li>';
+
+    // Cambios a mano: semanas y tramos de días seguidos con el mismo valor
+    const items = [];
+    for (const [l, v] of Object.entries(cu.excepciones || {})) items.push({ desde: l, hasta: addDays(l, 6), sin: !!v, tipo: "semana" });
+    const dias = Object.keys(cu.dias || {}).sort();
+    let tramo = null;
+    for (const d of dias) {
+      const v = !!cu.dias[d];
+      if (tramo && tramo.sin === v && addDays(tramo.hasta, 1) === d) tramo.hasta = d;
+      else {
+        tramo = { desde: d, hasta: d, sin: v, tipo: "dias" };
+        items.push(tramo);
+      }
+    }
+    items.sort((x, y) => (x.desde < y.desde ? -1 : 1));
+    $("excepcionesList").innerHTML = items.length
+      ? items.map((it) => "<li><span>" + rangoTexto(it.desde, it.hasta) + ": " + txtSin(it.sin) + (it.tipo === "semana" ? " (semana)" : "") + "</span>" +
+          (it.tipo === "semana"
+            ? '<button class="link-btn" type="button" data-del-exc="' + it.desde + '">Quitar</button>'
+            : '<button class="link-btn" type="button" data-del-dias="' + it.desde + "|" + it.hasta + '">Quitar</button>') + "</li>").join("")
+      : '<li class="empty-li">Ninguno.</li>';
 
     const of = ST.oficial;
     if (of) {
@@ -1421,6 +1785,15 @@
     const t = $("toast");
     t.className = "toast" + (tipo ? " " + tipo : "");
     t.textContent = msg;
+    // Si el aviso llega justo después de un cambio, se ofrece deshacerlo
+    if (DESHACER.length && ST.ultimoCambio && Date.now() - ST.ultimoCambio < 400) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "toast-undo";
+      b.textContent = "Deshacer";
+      b.addEventListener("click", () => { t.classList.add("hidden"); deshacer(); });
+      t.appendChild(b);
+    }
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.add("hidden"), Math.min(9000, 3000 + msg.length * 35));
   }
@@ -1501,6 +1874,57 @@
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) mover(dx < 0 ? 1 : -1);
     }, { passive: true });
 
+    // Hoja «Niños»
+    document.querySelectorAll("[data-cerrar-ninos]").forEach((b) => b.addEventListener("click", cerrarNinos));
+    $("ninosModal").addEventListener("click", (e) => { if (e.target === $("ninosModal")) cerrarNinos(); });
+    $("dayNinos").addEventListener("click", (e) => abrirNinos(e.currentTarget.dataset.d));
+    $("nDia").addEventListener("click", () => {
+      const s = NINOS.dia, sin = $("nDia").dataset.sin === "true";
+      aplicarNinos(opsNinosRango(s, s, sin), "niños " + s, fechaCorta(s, true) + ": " + txtSin(sin) + ".");
+    });
+    $("nSemana").addEventListener("click", () => {
+      const lunes = mondayOf(NINOS.dia), sin = $("nSemana").dataset.sin === "true";
+      const cu = ST.datos.custodia;
+      // La semana entera: se quitan los cambios por día de esa semana y se guarda como semana
+      const ops = Object.keys(cu.dias || {}).filter((d) => d >= lunes && d <= addDays(lunes, 6)).map((d) => ({ k: "del", p: ["custodia", "dias", d] }));
+      const regla = ST.motor.reglaSemana(lunes, cu);
+      const rv = ST.motor.reglaVacaciones(lunes, cu);
+      const auto = rv ? rv.sin : regla;
+      if (auto === sin) {
+        if (Object.prototype.hasOwnProperty.call(cu.excepciones || {}, lunes)) ops.push({ k: "del", p: ["custodia", "excepciones", lunes] });
+      } else ops.push({ k: "set", p: ["custodia", "excepciones", lunes], v: sin });
+      aplicarNinos(ops, "niños semana " + lunes, "Semana del " + fechaCorta(lunes, true) + ": " + txtSin(sin) + ".");
+    });
+    document.querySelectorAll(".seg-opt").forEach((b) => b.addEventListener("click", () => {
+      NINOS.periodoSin = b.dataset.nper === "true";
+      pintarNinos();
+    }));
+    $("nPeriodoBtn").addEventListener("click", () => {
+      const a = $("nDesde").value, b = $("nHasta").value;
+      if (!a || !b || b < a) {
+        toast("Revisa las fechas del periodo.", "warn");
+        return;
+      }
+      if (diffDays(a, b) > 120) {
+        toast("El periodo es demasiado largo; para cambios permanentes usa «Cambiar la alternancia».", "warn");
+        return;
+      }
+      aplicarNinos(opsNinosRango(a, b, NINOS.periodoSin), "niños " + a + " a " + b, "Del " + rangoTexto(a, b) + ": " + txtSin(NINOS.periodoSin) + ".");
+    });
+    $("nDesde").addEventListener("change", () => { if ($("nHasta").value < $("nDesde").value) $("nHasta").value = $("nDesde").value; });
+    $("nCambio").addEventListener("click", () => {
+      const lunes = mondayOf(NINOS.dia), sin = $("nCambio").dataset.sin === "true";
+      const cambios = (ST.datos.custodia.cambios || []).filter((c) => c.lunes !== lunes);
+      cambios.push({ lunes, sinNinos: sin });
+      aplicarNinos([{ k: "set", p: ["custodia", "cambios"], v: cambios }], "alternancia desde " + lunes, "Desde la semana del " + fechaCorta(lunes, true) + " la alternancia empieza " + txtSin(sin) + ".");
+    });
+    $("nRestaurar").addEventListener("click", () => {
+      const s = NINOS.dia, lunes = mondayOf(s), cu = ST.datos.custodia;
+      const ops = Object.keys(cu.dias || {}).filter((d) => d >= lunes && d <= addDays(lunes, 6)).map((d) => ({ k: "del", p: ["custodia", "dias", d] }));
+      if (Object.prototype.hasOwnProperty.call(cu.excepciones || {}, lunes)) ops.push({ k: "del", p: ["custodia", "excepciones", lunes] });
+      aplicarNinos(ops, "restaura niños " + lunes, "Semana del " + fechaCorta(lunes, true) + ": vuelve a lo automático.");
+    });
+
     // Formulario de vacaciones
     const nuevo = () => {
       const s = UI.sel && !ST.datos.vacaciones[UI.sel] && UI.sel > todayStr() ? siguienteLaborable(UI.sel) : null;
@@ -1527,8 +1951,15 @@
     $("modalClose").addEventListener("click", cerrarFormulario);
     $("fBorrar").addEventListener("click", borrarDesdeFormulario);
     $("modal").addEventListener("click", (e) => { if (e.target === $("modal")) cerrarFormulario(); });
+    $("undoBtn").addEventListener("click", deshacer);
     document.addEventListener("keydown", (e) => {
+      const enCampo = e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !enCampo) {
+        e.preventDefault();
+        deshacer();
+      }
       if (e.key === "Escape" && !$("modal").classList.contains("hidden")) cerrarFormulario();
+      if (e.key === "Escape" && !$("ninosModal").classList.contains("hidden")) cerrarNinos();
     });
 
     $("exportIcsBtn").addEventListener("click", exportarIcs);
@@ -1587,28 +2018,48 @@
       toast("Token borrado de este dispositivo.");
     });
 
-    // Ajustes: custodia
-    $("addCambioBtn").addEventListener("click", () => {
-      const f = $("cambioFecha").value;
+    // Ajustes: niños
+    $("saveBaseBtn").addEventListener("click", () => {
+      const f = $("baseFecha").value;
       if (!f) {
-        toast("Elige una fecha.", "warn");
+        toast("Elige una semana de referencia.", "warn");
         return;
       }
       const lunes = mondayOf(f);
-      const sinNinos = $("cambioEstado").value === "true";
-      const cambios = (ST.datos.custodia.cambios || []).filter((c) => c.lunes !== lunes);
-      cambios.push({ lunes, sinNinos });
-      cambiar([{ k: "set", p: ["custodia", "cambios"], v: cambios }], "alternancia desde " + lunes);
-      toast("Desde la semana del " + fechaCorta(lunes, true) + " la alternancia empieza " + (sinNinos ? "SIN" : "CON") + " niños.");
+      const sinNinos = $("baseEstado").value === "true";
+      document.activeElement && document.activeElement.blur();
+      cambiar([{ k: "set", p: ["custodia", "base"], v: { lunes, sinNinos } }], "alternancia estándar " + lunes);
+      toast("Alternancia estándar: la semana del " + fechaCorta(lunes, true) + " " + txtSin(sinNinos) + ", y alternando.", "", true);
+    });
+    $("reglasEscolares").addEventListener("change", (e) => {
+      const sel = e.target.closest("select[data-regla]");
+      if (!sel) return;
+      const tipo = sel.dataset.regla;
+      const actual = Object.assign({ modo: "alternancia", paresPrimera: true }, (ST.datos.custodia.reglasEscolares || {})[tipo]);
+      if (sel.dataset.campo === "modo") actual.modo = sel.value;
+      else actual.paresPrimera = sel.value === "primera";
+      cambiar([{ k: "set", p: ["custodia", "reglasEscolares", tipo], v: actual }], "regla " + tipo);
+      toast("Regla de " + ST.motor.VENTANAS[tipo].nombre + " guardada.", "", true);
     });
     $("view-ajustes").addEventListener("click", (e) => {
       const c = e.target.closest("[data-del-cambio]");
       if (c) {
         const cambios = (ST.datos.custodia.cambios || []).filter((x) => x.lunes !== c.dataset.delCambio);
         cambiar([{ k: "set", p: ["custodia", "cambios"], v: cambios }], "quita alternancia " + c.dataset.delCambio);
+        toast("Cambio de alternancia quitado.", "", true);
       }
       const x = e.target.closest("[data-del-exc]");
-      if (x) cambiar([{ k: "del", p: ["custodia", "excepciones", x.dataset.delExc] }], "restaura semana " + x.dataset.delExc);
+      if (x) {
+        cambiar([{ k: "del", p: ["custodia", "excepciones", x.dataset.delExc] }], "restaura semana " + x.dataset.delExc);
+        toast("Semana restaurada.", "", true);
+      }
+      const r = e.target.closest("[data-del-dias]");
+      if (r) {
+        const [a, b] = r.dataset.delDias.split("|");
+        const ops = Object.keys(ST.datos.custodia.dias || {}).filter((d) => d >= a && d <= b).map((d) => ({ k: "del", p: ["custodia", "dias", d] }));
+        cambiar(ops, "restaura días " + a);
+        toast("Días restaurados.", "", true);
+      }
     });
 
     // Ajustes: cupos

@@ -31,11 +31,13 @@
     <span id="periodLabel" class="period-label">2026</span>
     <button id="nextBtn" class="icon-btn" type="button" aria-label="Siguiente">›</button>
     <button id="todayBtn" class="ghost-btn" type="button">Hoy</button>
+    <button id="undoBtn" class="icon-btn undo" type="button" title="Deshacer el último cambio (Ctrl+Z)" aria-label="Deshacer">↶</button>
     <button id="addBtn" class="add-btn" type="button">＋ Añadir vacaciones</button>
   </div>
   <nav class="tabs" aria-label="Secciones">
     <button class="tab active" data-view="calendario" type="button"><span class="tab-ico">▦</span><span>Calendario</span></button>
     <button class="tab" data-view="periodos" type="button"><span class="tab-ico">☰</span><span>Periodos</span></button>
+    <button class="tab" data-view="resumen" type="button"><span class="tab-ico">Σ</span><span>Resumen</span></button>
     <button class="tab" data-view="puentes" type="button"><span class="tab-ico">⌒</span><span>Puentes</span></button>
     <button class="tab" data-view="ajustes" type="button"><span class="tab-ico">⚙</span><span>Ajustes</span></button>
   </nav>
@@ -66,7 +68,7 @@
         <button class="tool" data-tool="ordinaria" type="button" role="radio" aria-checked="false"><i class="sw sw-ord"></i>Ordinaria</button>
         <button class="tool" data-tool="navidad" type="button" role="radio" aria-checked="false"><i class="sw sw-nav"></i>Navidad</button>
         <button class="tool" data-tool="quitar" type="button" role="radio" aria-checked="false"><i class="sw sw-del"></i>Quitar</button>
-        <button class="tool" data-tool="semana" type="button" role="radio" aria-checked="false"><i class="sw sw-sem"></i>Semana niños</button>
+        <button class="tool" data-tool="semana" type="button" role="radio" aria-checked="false"><i class="sw sw-sem"></i>Niños</button>
       </div>
       <div class="tool-options">
         <label class="check"><input type="checkbox" id="rangeMode"> Por rango (toca inicio y fin)</label>
@@ -84,7 +86,7 @@
     <details class="card legend-card" open>
       <summary class="card-title">Leyenda</summary>
       <ul class="legend">
-        <li><span class="lg lg-yellow"></span>Semana sin niños</li>
+        <li><span class="lg lg-yellow"></span>Sin niños</li>
         <li><span class="lg lg-hol">F</span>Festivo en Madrid</li>
         <li><span class="lg lg-ord"></span><span class="lg lg-ord lg-pend"></span><span class="lg lg-ord lg-plan"></span>Ordinaria: aprobada · pedida · por pedir</li>
         <li><span class="lg lg-nav"></span><span class="lg lg-nav lg-pend"></span><span class="lg lg-nav lg-plan"></span>★ Navidad: aprobada · pedida · por pedir</li>
@@ -92,8 +94,9 @@
         <li><span class="lg lg-school-vac"></span>Vacaciones escolares</li>
         <li><span class="lg lg-school-nl"></span>Día no lectivo</li>
         <li><span class="lg lg-school-pend"></span>Escolar por confirmar</li>
-        <li><span class="lg lg-exc"></span>Semana cambiada a mano</li>
-        <li><span class="lg" style="width:auto;padding:0 4px;font-size:9px">Lab</span>Junto a cada mes: laborables · festivos entre semana · vacaciones · días que trabajas</li>
+        <li><span class="lg lg-exc"></span>Niños cambiado a mano (punto naranja)</li>
+        <li><span class="lg lg-cubrir">3</span>A cubrir: sin cole, con niños y trabajas</li>
+        <li><span class="lg" style="width:auto;padding:0 4px;font-size:9px">Lab</span>Junto a cada mes: laborables · festivos entre semana · vacaciones · días que trabajas · días a cubrir</li>
       </ul>
     </details>
   </aside>
@@ -103,6 +106,7 @@
     <section id="view-calendario" class="view active" aria-label="Calendario">
       <div class="day-detail">
         <div id="dayDetail" class="day-detail-info">Toca un día para ver sus detalles.</div>
+        <button id="dayNinos" class="ghost-btn dark small hidden" type="button">Niños…</button>
         <button id="dayAction" class="primary-btn small hidden" type="button"></button>
       </div>
       <div id="calendarGrid" class="calendar-grid"></div>
@@ -116,8 +120,24 @@
           <button id="exportIcsBtn" class="ghost-btn dark" type="button">Exportar a calendario (.ics)</button>
         </div>
       </div>
+      <section id="portalBox" class="card portal hidden">
+        <h3 id="portalTitulo" class="portal-title"></h3>
+        <ul id="portalLista" class="mini-list"></ul>
+        <div class="row-btns" style="margin-top:8px">
+          <button id="portalCopiar" class="ghost-btn dark" type="button">Copiar la lista</button>
+          <button id="portalTodos" class="primary-btn" type="button">Marcar todo como pedido</button>
+        </div>
+        <textarea id="portalTexto" class="hidden" rows="4" readonly></textarea>
+      </section>
       <p class="hint">Los días consecutivos con la misma bolsa y el mismo estado se agrupan. Cambia el estado cuando lo pidas o te lo aprueben en el portal.</p>
       <div id="periodosList" class="periodos"></div>
+    </section>
+
+    <section id="view-resumen" class="view" aria-label="Resumen anual">
+      <div class="view-head"><h2>Resumen de <span class="yearSpan">2026</span></h2></div>
+      <div id="resumenTarjetas" class="kpis"></div>
+      <div class="tabla-wrap"><table id="resumenTabla" class="tabla"></table></div>
+      <p class="hint">* Días laborables sin cole (vacaciones escolares y no lectivos). ** Días naturales sin niños. Cubrir: días sin cole, con niños y en los que trabajas.</p>
     </section>
 
     <section id="view-puentes" class="view" aria-label="Puentes">
@@ -145,22 +165,28 @@
           <p id="connInfo" class="hint"></p>
         </section>
 
-        <section class="card">
-          <h2 class="card-title">Semanas sin niños</h2>
-          <p class="hint">Prioridad: primero el cambio de una semana suelta, después el cambio de alternancia desde una fecha y por último la alternancia estándar.</p>
-          <div id="custodiaBase" class="info-box"></div>
-          <h3 class="sub-title">Cambiar la alternancia desde una fecha</h3>
+        <section class="card custodia-card">
+          <h2 class="card-title">Niños (días en amarillo = sin niños)</h2>
+          <p class="hint">Lo más rápido: toca un día en el calendario y pulsa «Niños…». Aquí defines las reglas generales.</p>
+
+          <h3 class="sub-title">1. Alternancia estándar</h3>
           <div class="row-inputs">
-            <input id="cambioFecha" type="date" aria-label="Fecha del cambio">
-            <select id="cambioEstado" aria-label="Cómo empieza">
-              <option value="true">Esa semana SIN niños</option>
-              <option value="false">Esa semana CON niños</option>
-            </select>
-            <button id="addCambioBtn" class="primary-btn small" type="button">Añadir</button>
+            <label class="field">Una semana de referencia<input id="baseFecha" type="date"></label>
+            <label class="field">Esa semana
+              <select id="baseEstado"><option value="true">SIN niños</option><option value="false">CON niños</option></select>
+            </label>
+            <button id="saveBaseBtn" class="primary-btn small" type="button">Guardar</button>
           </div>
+          <div id="custodiaBase" class="hint"></div>
+
+          <h3 class="sub-title">2. Vacaciones escolares</h3>
+          <p class="hint">Si en Navidad, Semana Santa o verano os repartís por mitades, la app lo aplica sola cada año con el calendario escolar.</p>
+          <div id="reglasEscolares" class="reglas"></div>
+
+          <h3 class="sub-title">3. Cambios de alternancia desde una fecha</h3>
           <ul id="cambiosList" class="mini-list"></ul>
-          <h3 class="sub-title">Semanas cambiadas a mano</h3>
-          <p class="hint">Se cambian desde el calendario con la acción «Semana niños».</p>
+
+          <h3 class="sub-title">4. Cambios hechos a mano</h3>
           <ul id="excepcionesList" class="mini-list"></ul>
         </section>
 
@@ -228,6 +254,49 @@
       <span class="spacer"></span>
       <button id="fCancelar" class="ghost-btn dark" type="button">Cancelar</button>
       <button id="fGuardar" class="primary-btn" type="button">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<div id="ninosModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ninosTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="ninosTitle">Niños</h2>
+      <button class="modal-x" type="button" data-cerrar-ninos aria-label="Cerrar">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="nEstado" class="estado-box"></div>
+
+      <h3 class="sub-title">Cambio rápido</h3>
+      <div class="choice-grid">
+        <button id="nDia" class="choice" type="button"></button>
+        <button id="nSemana" class="choice" type="button"></button>
+      </div>
+
+      <h3 class="sub-title">Un periodo de varios días</h3>
+      <div class="row-inputs">
+        <label class="field">Desde<input id="nDesde" type="date"></label>
+        <label class="field">Hasta<input id="nHasta" type="date"></label>
+      </div>
+      <div class="row-inputs">
+        <div class="seg-toggle" role="radiogroup" aria-label="Estado del periodo">
+          <button type="button" data-nper="false" class="seg-opt">Con niños</button>
+          <button type="button" data-nper="true" class="seg-opt">Sin niños</button>
+        </div>
+        <button id="nPeriodoBtn" class="primary-btn small" type="button">Aplicar al periodo</button>
+      </div>
+
+      <h3 class="sub-title">Cambiar la alternancia desde esta semana</h3>
+      <p class="hint">Útil si cambia el acuerdo o se descuadra la alternancia: desde aquí en adelante vuelve a alternar cada semana.</p>
+      <button id="nCambio" class="choice wide" type="button"></button>
+
+      <div id="nRestaurarBox" class="restaurar hidden">
+        <button id="nRestaurar" class="ghost-btn dark" type="button">Quitar los cambios a mano de este día y su semana</button>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="spacer"></span>
+      <button class="ghost-btn dark" type="button" data-cerrar-ninos>Cerrar</button>
     </div>
   </div>
 </div>

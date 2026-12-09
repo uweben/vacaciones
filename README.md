@@ -28,7 +28,9 @@ Cada cambio que haces en la app queda registrado en el historial del repositorio
 - **Bolsa de Navidad (Special):** 3 días laborables entre el 20 de diciembre y el 7 de enero. Los de enero cuentan para el año anterior. Si marcas uno mientras quedan ordinarios sin asignar, avisa (sin bloquear) de la norma de RR. HH.
 - **Solo cuentan los laborables:** de lunes a viernes que no sean festivos en Madrid capital.
 - **Estados:** planificado (sin pedir), pedido (pendiente) y aprobado. Un día ya pasado cuenta como disfrutado.
-- **Semanas sin niños:** se pinta en amarillo la semana entera. Prioridad: semana cambiada a mano, después cambio de alternancia desde una fecha y, por último, la alternancia estándar.
+- **Niños (amarillo = sin niños):** se decide día a día con esta prioridad: día cambiado a mano, semana cambiada a mano, regla de vacaciones escolares (Navidad, Semana Santa o verano por mitades, según años pares o impares), cambio de alternancia desde una fecha y, por último, la alternancia estándar. Se cambia tocando un día → «Niños…».
+- **Días a cubrir:** días sin cole, con niños y en los que trabajas. Se marcan en naranja y se cuentan por mes.
+- **Resumen anual, deshacer (Ctrl+Z) y lista de solicitudes por pedir en el portal.**
 
 ## Actualizar festivos
 
