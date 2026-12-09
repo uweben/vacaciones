@@ -259,8 +259,8 @@ body.sin-festivos .mstat.f { display: none; }
 body.sin-cubrir .day.cubrir .n { box-shadow: none; background: transparent; color: inherit; font-weight: inherit; }
 body.sin-cubrir .mstat.c { display: none; }
 body.sin-resumen .mstats { display: none; }
-body.sin-festivos .mstats, body.sin-cubrir .mstats { grid-template-columns: repeat(4, auto); }
-body.sin-festivos.sin-cubrir .mstats { grid-template-columns: repeat(3, auto); }
+/* Vacaciones ocultas: tampoco se ven bolsas, avisos ni columnas de vacaciones (para compartir pantallazos) */
+body.vf-ninguna #bolsasCard, body.vf-ninguna #alertasCard, body.vf-ninguna .c-vac { display: none !important; }
 /* Vacaciones: filtro por estado */
 body.vf-ninguna .day.v-ord .n, body.vf-ninguna .day.v-nav .n,
 body.vf-pedidas .day.e-plan .n,
@@ -273,7 +273,11 @@ body.vf-previstas .day.e-aprobado .star, body.vf-previstas .day.e-pendiente .sta
 /* --------------------------------------------------------------------------
    Calendario
    -------------------------------------------------------------------------- */
-/* Altura fija: así el calendario no se mueve al pasar el ratón por los días */
+/* Altura fija: así el calendario no se mueve al pasar el ratón por los días.
+   En escritorio queda fija bajo la barra superior al bajar por el calendario. */
+@media (min-width: 761px) {
+  #view-calendario .day-detail { position: sticky; top: calc(var(--topbar-h, 56px) + 8px); z-index: 20; box-shadow: 0 6px 18px rgba(22, 33, 58, .12); }
+}
 .day-detail {
   display: flex; align-items: center; gap: 12px;
   height: 66px; overflow: hidden;
@@ -300,7 +304,7 @@ body.vf-previstas .day.e-aprobado .star, body.vf-previstas .day.e-pendiente .sta
 .month.current { border-color: #9fb2e6; }
 .month-title { display: flex; justify-content: space-between; align-items: baseline; margin: 2px 4px 6px; font-weight: 700; font-size: 14px; }
 .month-title small { font-weight: 500; color: var(--muted); font-size: 11.5px; }
-.mstats { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 2px; margin: -2px 0 8px; }
+.mstats { display: flex; justify-content: space-between; gap: 3px; margin: -2px 0 8px; }
 .mstat { font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 99px; background: #eef0f6; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
 .mstat.v.on { background: var(--ord-soft); color: #1d3d99; }
 .mstat.f.on { background: var(--hol-soft); color: var(--hol); }

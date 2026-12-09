@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.7.1";
+  const APP_VERSION = "1.8.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -1233,6 +1233,10 @@
     const M = ST.motor, D = ST.datos;
     const fest = (ST.oficial && ST.oficial.festivos) || {};
     const info = (ST.oficial && ST.oficial.informativos) || {};
+    // Filtro de vacaciones de la leyenda: lo oculto no se cuenta ni se deduce (para compartir pantallazos)
+    const filtro = UI.capas.vac;
+    const visibleVac = (v) => filtro === "todas" || (filtro === "pedidas" && v.estado !== "plan") || (filtro === "previstas" && v.estado === "plan");
+    const Dcub = filtro === "ninguna" ? Object.assign({}, D, { vacaciones: {} }) : D;
     let html = "";
     for (const m of meses) {
       const primero = UI.anio + "-" + String(m + 1).padStart(2, "0") + "-01";
@@ -1252,17 +1256,17 @@
         }
         if (!M.esLaborable(d)) continue;
         lab++;
-        if (M.aCubrir(d, D)) cubrir.push(d);
+        if (M.aCubrir(d, Dcub)) cubrir.push(d);
         const vv = D.vacaciones[d];
-        if (vv) { vac++; porEstado[vv.estado] = (porEstado[vv.estado] || 0) + 1; }
+        if (vv && visibleVac(vv)) { vac++; porEstado[vv.estado] = (porEstado[vv.estado] || 0) + 1; }
       }
       const tituloVac = "Días de vacaciones en " + MESES[m] + ": " + porEstado.aprobado + " aprobados, " + porEstado.pendiente + " pedidos, " + porEstado.plan + " por pedir";
       html += '<article class="month' + (esActual ? " current" : "") + '"><div class="month-title"><span>' + cap(MESES[m]) + "</span><small>" + UI.anio + "</small></div>" +
         '<span class="mstats">' +
         '<span class="mstat" title="Días laborables del mes (lunes a viernes no festivos)">Lab ' + lab + "</span>" +
         '<span class="mstat f' + (festSemana ? " on" : "") + '" title="' + esc(festNombres.length ? "Festivos: " + festNombres.join("; ") : "Sin festivos este mes") + '">Fest ' + festSemana + "</span>" +
-        '<span class="mstat v' + (vac ? " on" : "") + '" title="' + esc(tituloVac) + '">Vac ' + vac + "</span>" +
-        '<span class="mstat t" title="Laborables menos vacaciones: días que trabajas">Trab ' + (lab - vac) + "</span>" +
+        (filtro === "ninguna" ? "" : '<span class="mstat v' + (vac ? " on" : "") + '" title="' + esc(tituloVac) + '">Vac ' + vac + "</span>") +
+        (filtro === "todas" ? '<span class="mstat t" title="Laborables menos vacaciones: días que trabajas">Trab ' + (lab - vac) + "</span>" : "") +
         '<span class="mstat c' + (cubrir.length ? " on" : "") + '" title="' + esc(cubrir.length ? "Sin cole, con niños y trabajando: " + cubrir.map((x) => fechaCorta(x)).join(", ") : "Ningún día sin cole con niños en que trabajes") + '">Cubrir ' + cubrir.length + "</span>" +
         "</span>";
       html += '<div class="dow">' + CABECERA.map((c) => "<span>" + c + "</span>").join("") + "</div>";
@@ -1278,7 +1282,7 @@
           const cls = ["day"];
           if (ed.sin === true) cls.push("free");
           if (ed.manual) cls.push("cmanual");
-          if (M.aCubrir(s, D)) cls.push("cubrir");
+          if (M.aCubrir(s, Dcub)) cls.push("cubrir");
           if (i >= 5) cls.push("wkd");
           if (fest[s]) cls.push("hol");
           if (info[s]) cls.push("info");
@@ -1322,13 +1326,15 @@
     const ed = M.estadoDia(s, D.custodia);
     if (ed.sin === true) tags.push('<span class="tag y">Sin niños · ' + esc(ed.texto) + "</span>");
     else if (ed.sin === false) tags.push('<span class="tag">Con niños · ' + esc(ed.texto) + "</span>");
-    if (M.aCubrir(s, D)) tags.push('<span class="tag c">Sin cole, con niños y trabajas: hay que cubrirlo</span>');
+    const filtro = UI.capas.vac;
+    const vVis = D.vacaciones[s] && (filtro === "todas" || (filtro === "pedidas" && D.vacaciones[s].estado !== "plan") || (filtro === "previstas" && D.vacaciones[s].estado === "plan"));
+    if (M.aCubrir(s, filtro === "ninguna" ? Object.assign({}, D, { vacaciones: {} }) : D)) tags.push('<span class="tag c">Sin cole, con niños y trabajas: hay que cubrirlo</span>');
     const f = ST.oficial && ST.oficial.festivos && ST.oficial.festivos[s];
     if (f) tags.push('<span class="tag h">Festivo ' + ({ nacional: "nacional", autonomico: "de la Comunidad", local: "local de Madrid" }[f.ambito] || "") + ": " + esc(f.nombre) + "</span>");
     const inf = ST.oficial && ST.oficial.informativos && ST.oficial.informativos[s];
     if (inf) tags.push('<span class="tag">' + esc(inf) + "</span>");
     for (const e of (indexarOficialCache().escolar[s] || [])) tags.push('<span class="tag s">Cole: ' + esc(e.nombre) + "</span>");
-    const v = D.vacaciones[s];
+    const v = vVis ? D.vacaciones[s] : null;
     if (v) {
       const anioI = M.anioImputacion(s, v, D.config);
       tags.push('<span class="tag ' + (v.bolsa === "navidad" ? "n" : "o") + '">' + (v.bolsa === "navidad" ? "★ Navidad" : "Ordinaria") + " · cuenta para " + anioI + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
@@ -1673,7 +1679,8 @@
   }
 
   function statsMes(anio, m) {
-    const M = ST.motor, D = ST.datos;
+    const M = ST.motor;
+    const D = UI.capas.vac === "ninguna" ? Object.assign({}, ST.datos, { vacaciones: {} }) : ST.datos;
     const fest = (ST.oficial && ST.oficial.festivos) || {};
     const r = { lab: 0, fest: 0, vac: 0, aprobado: 0, pendiente: 0, plan: 0, trab: 0, cubrir: 0, sinNinos: 0, sinColeLab: 0 };
     const primero = anio + "-" + String(m + 1).padStart(2, "0") + "-01";
@@ -1709,16 +1716,16 @@
     $("resumenTarjetas").innerHTML =
       '<div class="kpi"><b>' + tot.lab + "</b><span>días laborables</span></div>" +
       '<div class="kpi"><b>' + tot.fest + "</b><span>festivos entre semana</span></div>" +
-      '<div class="kpi"><b>' + usados + " / " + cupo + "</b><span>vacaciones asignadas a " + anio + "</span></div>" +
-      '<div class="kpi"><b>' + tot.trab + "</b><span>días de trabajo (" + (tot.lab ? Math.round((tot.trab / tot.lab) * 100) : 0) + "% de los laborables)</span></div>" +
+      '<div class="kpi c-vac"><b>' + usados + " / " + cupo + "</b><span>vacaciones asignadas a " + anio + "</span></div>" +
+      '<div class="kpi c-vac"><b>' + tot.trab + "</b><span>días de trabajo (" + (tot.lab ? Math.round((tot.trab / tot.lab) * 100) : 0) + "% de los laborables)</span></div>" +
       '<div class="kpi' + (tot.cubrir ? " warn" : "") + '"><b>' + tot.cubrir + "</b><span>días a cubrir (sin cole, con niños, trabajando)</span></div>";
     const celdaVac = (r) =>
-      '<td class="vac"><div class="vbar"><span class="a" style="width:' + (r.aprobado / maxVac) * 100 + '%"></span><span class="p" style="width:' + (r.pendiente / maxVac) * 100 + '%"></span><span class="l" style="width:' + (r.plan / maxVac) * 100 + '%"></span></div><b>' + r.vac + "</b>" +
+      '<td class="vac c-vac"><div class="vbar"><span class="a" style="width:' + (r.aprobado / maxVac) * 100 + '%"></span><span class="p" style="width:' + (r.pendiente / maxVac) * 100 + '%"></span><span class="l" style="width:' + (r.plan / maxVac) * 100 + '%"></span></div><b>' + r.vac + "</b>" +
       (r.vac ? '<small>' + [r.aprobado ? r.aprobado + " aprob." : "", r.pendiente ? r.pendiente + " ped." : "", r.plan ? r.plan + " por pedir" : ""].filter(Boolean).join(" · ") + "</small>" : "") + "</td>";
     $("resumenTabla").innerHTML =
-      "<thead><tr><th>Mes</th><th>Lab</th><th>Fest</th><th>Vacaciones</th><th>Trab</th><th>Sin cole*</th><th>Sin niños**</th><th>Cubrir</th></tr></thead><tbody>" +
-      filas.map((r, m) => "<tr" + (todayStr().slice(0, 7) === anio + "-" + String(m + 1).padStart(2, "0") ? ' class="actual"' : "") + "><td>" + cap(MESES[m]) + "</td><td>" + r.lab + "</td><td>" + r.fest + "</td>" + celdaVac(r) + "<td>" + r.trab + "</td><td>" + r.sinColeLab + "</td><td>" + r.sinNinos + '</td><td class="' + (r.cubrir ? "cub" : "") + '">' + r.cubrir + "</td></tr>").join("") +
-      '</tbody><tfoot><tr><td>Total</td><td>' + tot.lab + "</td><td>" + tot.fest + "</td>" + celdaVac(tot).replace('<div class="vbar">', '<div class="vbar" style="display:none">') + "<td>" + tot.trab + "</td><td>" + tot.sinColeLab + "</td><td>" + tot.sinNinos + '</td><td class="' + (tot.cubrir ? "cub" : "") + '">' + tot.cubrir + "</td></tr></tfoot>";
+      "<thead><tr><th>Mes</th><th>Lab</th><th>Fest</th><th class=\"c-vac\">Vacaciones</th><th class=\"c-vac\">Trab</th><th>Sin cole*</th><th>Sin niños**</th><th>Cubrir</th></tr></thead><tbody>" +
+      filas.map((r, m) => "<tr" + (todayStr().slice(0, 7) === anio + "-" + String(m + 1).padStart(2, "0") ? ' class="actual"' : "") + "><td>" + cap(MESES[m]) + "</td><td>" + r.lab + "</td><td>" + r.fest + "</td>" + celdaVac(r) + '<td class="c-vac">' + r.trab + "</td><td>" + r.sinColeLab + "</td><td>" + r.sinNinos + '</td><td class="' + (r.cubrir ? "cub" : "") + '">' + r.cubrir + "</td></tr>").join("") +
+      '</tbody><tfoot><tr><td>Total</td><td>' + tot.lab + "</td><td>" + tot.fest + "</td>" + celdaVac(tot).replace('<div class="vbar">', '<div class="vbar" style="display:none">') + '<td class="c-vac">' + tot.trab + "</td><td>" + tot.sinColeLab + "</td><td>" + tot.sinNinos + '</td><td class="' + (tot.cubrir ? "cub" : "") + '">' + tot.cubrir + "</td></tr></tfoot>";
   }
 
   /** Agrupa las opciones de puente por bloques de festivos cercanos (a 10 días o menos) */
@@ -2331,8 +2338,14 @@
   /* ------------------------------------------------------------------------
      10. Arranque
      ------------------------------------------------------------------------ */
+  function medirCabecera() {
+    document.documentElement.style.setProperty("--topbar-h", document.querySelector(".topbar").offsetHeight + "px");
+  }
+
   function arrancar() {
     enlazar();
+    medirCabecera();
+    window.addEventListener("resize", medirCabecera);
     if (esMovil()) {
       const l = document.querySelector(".legend-card");
       if (l) l.removeAttribute("open");
