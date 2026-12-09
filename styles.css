@@ -101,6 +101,7 @@ button { cursor: pointer; }
 .tab:hover { color: #fff; background: rgba(255,255,255,.08); }
 .tab.active { color: var(--ink); background: #fff; }
 .tab-ico { font-size: 14px; }
+.tab-link { text-decoration: none; border-left: 1px solid rgba(255,255,255,.15); border-radius: 0 9px 9px 0; }
 
 .add-btn {
   height: 32px; padding: 0 14px; margin-left: 8px; border-radius: 9px; border: 0;
@@ -564,6 +565,7 @@ body.modal-open { overflow: hidden; }
   }
   .tab { flex-direction: column; gap: 2px; height: auto; padding: 5px 4px; font-size: 10.5px; flex: 1; }
   .tab.active { background: rgba(255,255,255,.12); color: #fff; }
+  .tab-link { display: none; }
   .tab-ico { font-size: 17px; }
   .setup-banner { padding: 10px 12px; flex-direction: column; align-items: stretch; }
 

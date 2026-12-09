@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.9.0";
+  const APP_VERSION = "1.10.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -557,10 +557,14 @@
   /* ------------------------------------------------------------------------
      Exportación para pruebas automáticas (Node)
      ------------------------------------------------------------------------ */
+  const API = { parse, fmt, addDays, dow, mondayOf, diffDays, normalizar, aplicarOps, aplicarOp, indexarOficial, crearMotor, datosVacios, fechaCorta, fechaLarga };
   if (typeof document === "undefined") {
-    if (typeof module !== "undefined") {
-      module.exports = { parse, fmt, addDays, dow, mondayOf, diffDays, normalizar, aplicarOps, indexarOficial, crearMotor, datosVacios };
-    }
+    if (typeof module !== "undefined") module.exports = API;
+    return;
+  }
+  // Otras apps del mismo sitio (Niñeras) usan solo el motor, sin la interfaz de Vacaciones
+  if (window.VAC_SOLO_MOTOR) {
+    window.VacMotor = API;
     return;
   }
 

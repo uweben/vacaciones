@@ -42,3 +42,7 @@ Pídeselo a Claude, por ejemplo: «carga los festivos de Madrid de 2028 y el cal
 - **Android:** abre la dirección en Chrome → menú → Instalar aplicación.
 
 La primera vez, en **Ajustes**, escribe tu usuario de GitHub, el repositorio `vacaciones-datos` y el token.
+
+## App Niñeras
+
+En `ninheras/` (dirección `…/vacaciones/ninheras/`) está la app de las cuentas de las niñeras, que se instala aparte con su propio icono. Usa la misma conexión con GitHub y comparte con Vacaciones los niños (`datos.json`), los festivos y el cole (`calendario-oficial.json`). Sus datos propios están en `ninheras.json` del repositorio privado.

@@ -1,6 +1,6 @@
 /* Service worker: permite instalar la app y abrirla sin conexión.
    Solo gestiona archivos de esta web; las llamadas a GitHub pasan directas. */
-const CACHE = "vacaciones-v1.9.0";
+const CACHE = "vacaciones-v1.10.0";
 const ARCHIVOS = [
   "./",
   "index.html",
@@ -12,7 +12,13 @@ const ARCHIVOS = [
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icons/apple-touch-icon.png",
-  "humans.txt"
+  "humans.txt",
+  "ninheras/",
+  "ninheras/index.html",
+  "ninheras/manifest.webmanifest",
+  "ninheras/icon.svg",
+  "ninheras/icon-192.png",
+  "ninheras/apple-touch-icon.png"
 ];
 
 self.addEventListener("install", (e) => {
