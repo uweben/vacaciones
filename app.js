@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.10.2";
+  const APP_VERSION = "1.11.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -1803,6 +1803,67 @@
       "<thead><tr><th>Mes</th><th>Lab</th><th>Fest</th><th class=\"c-vac\">Vacaciones</th><th class=\"c-vac\">Trab</th><th>Sin cole*</th><th>Sin niños**</th><th>Cubrir</th></tr></thead><tbody>" +
       filas.map((r, m) => "<tr" + (todayStr().slice(0, 7) === anio + "-" + String(m + 1).padStart(2, "0") ? ' class="actual"' : "") + "><td>" + cap(MESES[m]) + "</td><td>" + r.lab + "</td><td>" + r.fest + "</td>" + celdaVac(r) + '<td class="c-vac">' + r.trab + "</td><td>" + r.sinColeLab + "</td><td>" + r.sinNinos + '</td><td class="' + (r.cubrir ? "cub" : "") + '">' + r.cubrir + "</td></tr>").join("") +
       '</tbody><tfoot><tr><td>Total</td><td>' + tot.lab + "</td><td>" + tot.fest + "</td>" + celdaVac(tot).replace('<div class="vbar">', '<div class="vbar" style="display:none">') + '<td class="c-vac">' + tot.trab + "</td><td>" + tot.sinColeLab + "</td><td>" + tot.sinNinos + '</td><td class="' + (tot.cubrir ? "cub" : "") + '">' + tot.cubrir + "</td></tr></tfoot>";
+    renderCustodiaResumen();
+  }
+
+  /** Cuenta días naturales con y sin niños entre dos fechas (incluidas) */
+  function contarCustodia(desde, hasta) {
+    const r = { con: 0, sin: 0, sd: 0 };
+    for (let d = desde; d <= hasta; d = addDays(d, 1)) {
+      const e = ST.motor.estadoDia(d, ST.datos.custodia);
+      if (e.sin === null || e.sin === undefined) r.sd++;
+      else if (e.sin) r.sin++;
+      else r.con++;
+    }
+    return r;
+  }
+  function hitoEscolar(anio, re) {
+    const lista = ((ST.oficial && ST.oficial.escolar) || []).filter((e) => e.tipo === "hito" && re.test(e.nombre || "") && e.desde.slice(0, 4) === String(anio));
+    return lista.length ? lista.map((e) => e.desde).sort()[0] : null;
+  }
+  function renderCustodiaResumen() {
+    const anio = UI.anio;
+    let conSd = true;
+    const fila = (nombre, r, cls) => {
+      const tot = r.con + r.sin;
+      const pct = tot ? Math.round((r.con / tot) * 100) : 0;
+      const dif = r.con - r.sin;
+      return '<tr class="' + (cls || "") + '"><td>' + nombre + "</td><td>" + r.con + "</td><td>" + r.sin + "</td>" +
+        "<td>" + (tot ? '<span class="ratio-bar"><i style="width:' + pct + '%"></i></span>' + pct + " %" : "—") + "</td>" +
+        '<td class="' + (dif > 0 ? "dif-pos" : dif < 0 ? "dif-neg" : "") + '">' + (tot ? (dif > 0 ? "+" : "") + dif : "—") + "</td>" +
+        (conSd ? "<td>" + (r.sd ? r.sd : "") + "</td>" : "") + "</tr>";
+    };
+    const meses = [];
+    for (let m = 0; m < 12; m++) {
+      const ini = anio + "-" + String(m + 1).padStart(2, "0") + "-01";
+      const fin = addDays(m === 11 ? (anio + 1) + "-01-01" : anio + "-" + String(m + 2).padStart(2, "0") + "-01", -1);
+      meses.push(contarCustodia(ini, fin));
+    }
+    const finCurso = hitoEscolar(anio, /^Último día de clase/);
+    const iniCurso = hitoEscolar(anio, /^Inicio de curso/);
+    const total = contarCustodia(anio + "-01-01", anio + "-12-31");
+    conSd = total.sd > 0;
+    const segs = [];
+    if (finCurso) segs.push(["1 ene – fin de curso (" + fechaCorta(finCurso) + ")", contarCustodia(anio + "-01-01", finCurso)]);
+    else segs.push(["1 ene – fin de curso", null, "fin de curso de " + anio + " no cargado"]);
+    if (finCurso && iniCurso) segs.push(["Verano (" + fechaCorta(addDays(finCurso, 1)) + " – " + fechaCorta(addDays(iniCurso, -1)) + ")", contarCustodia(addDays(finCurso, 1), addDays(iniCurso, -1))]);
+    if (iniCurso) segs.push(["Inicio de curso (" + fechaCorta(iniCurso) + ") – 31 dic", contarCustodia(iniCurso, anio + "-12-31")]);
+    else segs.push(["Inicio de curso – 31 dic", null, "inicio del curso " + anio + "-" + (anio + 1) + " aún no publicado"]);
+    const filaSeg = ([n, r, falta]) => r ? fila(n, r, "seg") : '<tr class="seg"><td>' + n + '</td><td colspan="' + (conSd ? 5 : 4) + '" style="text-align:left;color:var(--muted);font-weight:400">' + falta + "</td></tr>";
+    const tot = total.con + total.sin;
+    const dif = total.con - total.sin;
+    $("custodiaTarjetas").innerHTML =
+      '<div class="kpi"><b>' + total.con + "</b><span>días con niños en " + anio + "</span></div>" +
+      '<div class="kpi"><b>' + total.sin + "</b><span>días sin niños</span></div>" +
+      '<div class="kpi"><b>' + (tot ? Math.round((total.con / tot) * 100) + " %" : "—") + "</b><span>de los días con datos, conmigo</span></div>" +
+      '<div class="kpi"><b class="' + (dif > 0 ? "dif-pos" : dif < 0 ? "dif-neg" : "") + '">' + (tot ? (dif > 0 ? "+" : "") + dif : "—") + "</b><span>" +
+        (!tot ? "sin datos de custodia" : dif === 0 ? "días: estáis igualados" : dif > 0 ? "días más que la otra parte" : "días menos que la otra parte") + "</span></div>";
+    $("custodiaTabla").innerHTML =
+      "<thead><tr><th>Periodo</th><th>Con niños</th><th>Sin niños</th><th>Ratio</th><th>Dif.</th>" + (conSd ? "<th>Sin datos</th>" : "") + "</tr></thead><tbody>" +
+      meses.map((r, m) => fila(cap(MESES[m]), r, todayStr().slice(0, 7) === anio + "-" + String(m + 1).padStart(2, "0") ? "actual" : "")).join("") +
+      segs.map(filaSeg).join("") + fila("Total " + anio, total, "seg total") + "</tbody>";
+    $("custodiaNota").textContent = "Días naturales (incluidos fines de semana y festivos). Diferencia: días con niños menos días sin niños; si es positiva, tienes más días que la otra parte." +
+      (total.sd ? " «Sin datos»: días anteriores al inicio de la alternancia (" + fechaCorta(ST.datos.custodia.base ? ST.datos.custodia.base.lunes : anio + "-01-01", true) + "), que no cuentan en el ratio." : "");
   }
 
   /** Agrupa las opciones de puente por bloques de festivos cercanos (a 10 días o menos) */

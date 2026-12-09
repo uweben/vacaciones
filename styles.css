@@ -253,6 +253,14 @@ select, input[type="text"], input[type="password"], input[type="number"], input[
 .capa-sel select { height: 30px; font-size: 12.5px; max-width: 62%; }
 
 body.sin-ninos .day.free { background: transparent; }
+body.sin-ninos .c-ninos { display: none; }
+.resumen-sub { font-size: 16px; margin: 22px 0 0; }
+.tabla tr.seg td { background: #fafbfd; font-weight: 600; }
+.tabla tr.seg.total td { border-top: 2px solid var(--line); }
+.dif-pos { color: #0e8a4f; font-weight: 700; }
+.dif-neg { color: #b8430a; font-weight: 700; }
+.ratio-bar { display: inline-block; width: 70px; height: 8px; border-radius: 99px; background: #fff1a8; vertical-align: middle; margin-right: 6px; overflow: hidden; }
+.ratio-bar i { display: block; height: 100%; background: #2f5bd3; }
 body.sin-ninos .day.cmanual .n::before { display: none; }
 body.sin-escolar .day::after, body.sin-escolar .day.s-hito::before { display: none; }
 body.sin-festivos .day.hol .n { background: transparent; color: inherit; font-weight: inherit; }
@@ -566,6 +574,9 @@ body.modal-open { overflow: hidden; }
   .tab { flex-direction: column; gap: 2px; height: auto; padding: 5px 4px; font-size: 10.5px; flex: 1; }
   .tab.active { background: rgba(255,255,255,.12); color: #fff; }
   .tab-link { border-left: 0; border-radius: 9px; }
+  .ratio-bar { display: none; }
+  #custodiaTabla th, #custodiaTabla td { padding: 7px 6px; }
+  #custodiaTabla td:first-child { white-space: normal; }
   .tab-ico { font-size: 17px; }
   .setup-banner { padding: 10px 12px; flex-direction: column; align-items: stretch; }
 

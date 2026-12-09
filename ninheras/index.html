@@ -251,8 +251,8 @@ function isAway(k){
 /** Ritmo quincenal fijo (limpieza): semanas alternas según la alternancia base, sin cambios de custodia ni reglas de vacaciones */
 function quincenal(k){
   const b=VD.custodia&&VD.custodia.base;
-  if(!b||!b.fecha||k<b.fecha)return legacyAway(k);
-  const a=parseKey(b.fecha),p=parseKey(k);
+  if(!b||!b.lunes||k<b.lunes)return legacyAway(k);
+  const a=parseKey(b.lunes),p=parseKey(k);
   const sem=Math.floor(Math.round((Date.UTC(p.y,p.m,p.d)-Date.UTC(a.y,a.m,a.d))/864e5)/7);
   return sem%2===0?!!b.sinNinos:!b.sinNinos;
 }
