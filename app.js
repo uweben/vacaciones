@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.5.0";
+  const APP_VERSION = "1.5.1";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -233,6 +233,18 @@
     /** ¿Qué dice la regla de vacaciones escolares para este día? null si no aplica. */
     function reglaVacaciones(s, custodia) {
       const reglas = custodia.reglasEscolares || {};
+      // Navidad por semanas: la semana del 25 de diciembre y la de Año Nuevo (siempre consecutivas)
+      const rn = reglas.navidad;
+      if (rn && rn.modo === "semanas") {
+        const y = yearOf(s);
+        for (const anio of [y, y - 1]) {
+          const lunesNav = mondayOf(anio + "-12-25");
+          const lunesAnio = addDays(lunesNav, 7);
+          const navidadSin = rn.navidadSin !== false;
+          if (s >= lunesNav && s <= addDays(lunesNav, 6)) return { sin: navidadSin, texto: "semana de Navidad " + anio };
+          if (s >= lunesAnio && s <= addDays(lunesAnio, 6)) return { sin: !navidadSin, texto: "semana de Nochevieja y Año Nuevo " + anio + "-" + String(anio + 1).slice(2) };
+        }
+      }
       for (const tipo of Object.keys(VENTANAS)) {
         const r = reglas[tipo];
         if (!r || r.modo !== "mitades") continue;
@@ -244,7 +256,7 @@
           const par = p.anio % 2 === 0;
           const conmigoPrimera = par ? r.paresPrimera !== false : r.paresPrimera === false;
           const conmigo = primera ? conmigoPrimera : !conmigoPrimera;
-          return { sin: !conmigo, periodo: p, mitad: primera ? "primera" : "segunda" };
+          return { sin: !conmigo, periodo: p, mitad: primera ? "primera" : "segunda", texto: p.nombre + " " + p.anio + ", " + (primera ? "primera" : "segunda") + " mitad" };
         }
       }
       return null;
@@ -257,7 +269,7 @@
       const exc = custodia.excepciones || {};
       if (Object.prototype.hasOwnProperty.call(exc, lunes)) return { sin: !!exc[lunes], fuente: "semana", manual: true, texto: "cambiado a mano (toda la semana)" };
       const rv = reglaVacaciones(s, custodia);
-      if (rv) return { sin: rv.sin, fuente: "vacaciones", manual: false, texto: rv.periodo.nombre + " " + rv.periodo.anio + ", " + rv.mitad + " mitad" };
+      if (rv) return { sin: rv.sin, fuente: "vacaciones", manual: false, texto: rv.texto };
       const a = reglaActiva(lunes, custodia);
       if (!a) return { sin: null, fuente: null, manual: false, texto: "sin datos de custodia" };
       return { sin: reglaSemana(lunes, custodia), fuente: a.esBase ? "base" : "cambio", manual: false, texto: a.esBase ? "alternancia estándar" : "alternancia desde el " + a.regla.lunes };
@@ -1671,7 +1683,17 @@
       const r = Object.assign({ modo: "alternancia", paresPrimera: true }, reglas[tipo]);
       const nombre = ST.motor.VENTANAS[tipo].nombre;
       let detalle = "";
-      if (r.modo === "mitades") {
+      if (tipo === "navidad" && r.modo === "semanas") {
+        const lista = [];
+        const navSin = r.navidadSin !== false;
+        for (let y = yearOf(hoy); y <= yearOf(hoy) + 1; y++) {
+          const l = mondayOf(y + "-12-25");
+          if (addDays(l, 13) < hoy) continue;
+          lista.push('<span class="tramo ' + (navSin ? "y" : "c") + '">' + rangoTexto(l, addDays(l, 6)) + " " + (navSin ? "sin niños" : "con niños") + "</span> " +
+            '<span class="tramo ' + (navSin ? "c" : "y") + '">' + rangoTexto(addDays(l, 7), addDays(l, 13)) + " " + (navSin ? "con niños" : "sin niños") + "</span>");
+        }
+        detalle = lista.join("<br>") + "<br>El resto de semanas sigue la alternancia.";
+      } else if (r.modo === "mitades") {
         const lista = [];
         for (let y = yearOf(hoy) - 1; y <= yearOf(hoy) + 1; y++) {
           const p = ST.motor.periodoEscolar(tipo, y);
@@ -1688,7 +1710,14 @@
       return '<div class="regla"><div class="regla-head"><span>' + nombre + "</span>" +
         '<select data-regla="' + tipo + '" data-campo="modo" aria-label="Reparto en ' + nombre + '">' +
         '<option value="alternancia"' + (r.modo !== "mitades" ? " selected" : "") + ">Sigue la alternancia</option>" +
-        '<option value="mitades"' + (r.modo === "mitades" ? " selected" : "") + ">Por mitades</option></select></div>" +
+        '<option value="mitades"' + (r.modo === "mitades" ? " selected" : "") + ">Por mitades</option>" +
+        (tipo === "navidad" ? '<option value="semanas"' + (r.modo === "semanas" ? " selected" : "") + ">Semana de Navidad y semana de Año Nuevo</option>" : "") +
+        "</select></div>" +
+        (tipo === "navidad" && r.modo === "semanas"
+          ? '<div class="hint">La semana del 25 de diciembre: <select data-regla="navidad" data-campo="navsin" aria-label="Semana del 25 de diciembre">' +
+            '<option value="sin"' + (r.navidadSin !== false ? " selected" : "") + ">sin niños</option>" +
+            '<option value="con"' + (r.navidadSin === false ? " selected" : "") + ">con niños</option></select> y la de Año Nuevo, al revés.</div>"
+          : "") +
         (r.modo === "mitades"
           ? '<div class="hint">Los años pares tengo a los niños la <select data-regla="' + tipo + '" data-campo="pares" aria-label="Mitad de los años pares">' +
             '<option value="primera"' + (r.paresPrimera ? " selected" : "") + ">primera mitad</option>" +
@@ -2037,7 +2066,9 @@
       const tipo = sel.dataset.regla;
       const actual = Object.assign({ modo: "alternancia", paresPrimera: true }, (ST.datos.custodia.reglasEscolares || {})[tipo]);
       if (sel.dataset.campo === "modo") actual.modo = sel.value;
+      else if (sel.dataset.campo === "navsin") actual.navidadSin = sel.value === "sin";
       else actual.paresPrimera = sel.value === "primera";
+      if (actual.modo === "semanas" && actual.navidadSin === undefined) actual.navidadSin = true;
       cambiar([{ k: "set", p: ["custodia", "reglasEscolares", tipo], v: actual }], "regla " + tipo);
       toast("Regla de " + ST.motor.VENTANAS[tipo].nombre + " guardada.", "", true);
     });
