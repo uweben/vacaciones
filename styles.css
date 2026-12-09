@@ -152,6 +152,13 @@ details.card[open] > summary { margin-bottom: 10px; }
 /* --------------------------------------------------------------------------
    Bolsas
    -------------------------------------------------------------------------- */
+.bolsas-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.bolsas-head .card-title { margin: 0; }
+.bolsas-nav { display: flex; align-items: center; gap: 4px; }
+.bolsas-nav b { font-size: 16px; min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.mini-nav { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line-2); background: #fff; font-size: 17px; line-height: 1; }
+.mini-nav:hover { background: #f3f5fb; }
+.bolsas-nota { margin: -4px 0 8px; font-size: 12px; color: var(--ink-2); background: #f3f6ff; border-radius: 8px; padding: 5px 8px; }
 .bolsa { border-radius: 11px; padding: 10px 11px; margin-bottom: 10px; }
 .bolsa:last-child { margin-bottom: 0; }
 .bolsa.ord { background: var(--ord-soft); }

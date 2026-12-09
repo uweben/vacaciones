@@ -52,7 +52,15 @@
 
   <aside class="sidebar">
     <section class="card" aria-labelledby="bolsasTitle">
-      <h2 id="bolsasTitle" class="card-title">Bolsas <span id="bolsasYear">2026</span></h2>
+      <div class="bolsas-head">
+        <h2 id="bolsasTitle" class="card-title">Bolsas de vacaciones</h2>
+        <div class="bolsas-nav" aria-label="Año de las bolsas">
+          <button id="bolsasPrev" class="mini-nav" type="button" aria-label="Año anterior">‹</button>
+          <b id="bolsasYear">2026</b>
+          <button id="bolsasNext" class="mini-nav" type="button" aria-label="Año siguiente">›</button>
+        </div>
+      </div>
+      <p id="bolsasNota" class="bolsas-nota hidden"></p>
       <div id="bolsas"></div>
     </section>
 
@@ -210,10 +218,10 @@
           <label class="field">Días ordinarios al año<input id="cfgCupoOrd" type="number" min="0" max="60"></label>
           <label class="field">Días de Navidad al año<input id="cfgCupoNav" type="number" min="0" max="10"></label>
           <div class="row-inputs">
-            <label class="field">Ventana de Navidad desde (MM-DD)<input id="cfgNavDesde" type="text" maxlength="5"></label>
-            <label class="field">hasta (MM-DD)<input id="cfgNavHasta" type="text" maxlength="5"></label>
+            <label class="field">Ventana de Navidad desde (día/mes)<input id="cfgNavDesde" type="text" maxlength="5" inputmode="numeric" placeholder="20/12"></label>
+            <label class="field">hasta (día/mes)<input id="cfgNavHasta" type="text" maxlength="5" inputmode="numeric" placeholder="07/01"></label>
           </div>
-          <label class="field">Los ordinarios se pueden disfrutar hasta el (MM-DD del año siguiente)<input id="cfgProrroga" type="text" maxlength="5" placeholder="vacío = sin prórroga"></label>
+          <label class="field">Los ordinarios se pueden disfrutar hasta el (día/mes del año siguiente)<input id="cfgProrroga" type="text" maxlength="5" inputmode="numeric" placeholder="06/01 · vacío = sin prórroga"></label>
           <p class="hint">Los días de Navidad que caen en enero cuentan para el año anterior. Los ordinarios que sobran de un año se pueden usar a principios del siguiente hasta la fecha indicada (se piden antes del 31 de diciembre). El reparto automático gasta primero lo que caduca antes.</p>
           <button id="saveCuposBtn" class="primary-btn" type="button">Guardar</button>
         </section>

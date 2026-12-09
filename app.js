@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.6.2";
+  const APP_VERSION = "1.7.1";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -535,6 +535,20 @@
     return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, estadoDia, reglaVacaciones, periodoEscolar, aCubrir, VENTANAS, anioNavidad, anioProrroga, repartir, cupos, anioImputacion, saldo, avisos, periodos, puentes };
   }
 
+  /** "12-20" → "20/12" (formato español para los campos de Ajustes) */
+  function aDiaMes(md) {
+    return /^\d\d-\d\d$/.test(md) ? md.slice(3) + "/" + md.slice(0, 2) : "";
+  }
+  /** "20/12", "20-12", "20.12" o "2/1" → "12-20"; null si no es una fecha válida */
+  function deDiaMes(txt) {
+    const m = String(txt).trim().match(/^(\d{1,2})[\/\-.](\d{1,2})$/);
+    if (!m) return null;
+    const d = Number(m[1]), mes = Number(m[2]);
+    const max = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mes - 1];
+    if (!max || d < 1 || d > max) return null;
+    return String(mes).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+  }
+
   function fmtMD(md) {
     const [m, d] = md.split("-").map(Number);
     return d + " de " + MESES[m - 1];
@@ -611,6 +625,7 @@
   };
   ST.datos = aplicarOps(ST.base, ST.ops);
   ST.motor = crearMotor(indexarOficial(ST.oficial));
+  UI.anioBolsas = anioBolsasPorDefecto();
 
   /* Diagnóstico: de dónde salen los datos en cada arranque (visible en Ajustes) */
   const DIAG = {
@@ -835,6 +850,9 @@
   /** Registra cambios: se ven al momento y se suben a GitHub en segundo plano. */
   function cambiar(ops, mensaje, opciones) {
     if (!ops.length) return;
+    // Las bolsas muestran el año al que cuentan los días que se acaban de añadir o cambiar
+    const anios = ops.filter((o) => o.p[0] === "vacaciones" && o.k === "set" && o.v && Number.isFinite(o.v.anio)).map((o) => o.v.anio);
+    if (anios.length) UI.anioBolsas = Math.min(...anios);
     if (!(opciones && opciones.sinDeshacer)) {
       DESHACER.push({ inv: inversas(ops), mensaje });
       if (DESHACER.length > 50) DESHACER.shift();
@@ -1096,7 +1114,6 @@
     const mesVista = UI.vista === "calendario" && esMovil();
     $("periodLabel").textContent = mesVista ? cap(MESES[UI.mes]) + " " + UI.anio : String(UI.anio);
     document.querySelectorAll(".yearSpan").forEach((e) => (e.textContent = UI.anio));
-    $("bolsasYear").textContent = UI.anio;
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === UI.vista));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + UI.vista));
   }
@@ -1107,8 +1124,34 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
+  /** Año de bolsas por defecto: el anterior mientras aún se puedan usar sus días (ventana de Navidad o prórroga) */
+  function anioBolsasPorDefecto() {
+    const hoy = todayStr();
+    const y = yearOf(hoy);
+    const cfg = ST.datos.config;
+    const fin = [cfg.ventanaNavidad.hasta, cfg.prorrogaOrdinarios || "01-01"].sort().pop();
+    if (hoy.slice(5) <= fin) {
+      const s = ST.motor.saldo(y - 1, ST.datos, hoy);
+      if (s.ordinaria.disponibles > 0 || s.navidad.disponibles > 0 || s.ordinaria.porPedir + s.navidad.porPedir > 0) return y - 1;
+    }
+    return y;
+  }
+
   function renderBolsas() {
-    const s = ST.motor.saldo(UI.anio, ST.datos, todayStr());
+    const anioB = UI.anioBolsas;
+    $("bolsasYear").textContent = anioB;
+    const nota = $("bolsasNota");
+    const hoy0 = todayStr();
+    // Aviso de días de este año que caen en el año siguiente (Navidad en enero o prórroga)
+    const fuera = Object.entries(ST.datos.vacaciones).filter(([d, v]) => yearOf(d) !== anioB && ST.motor.anioImputacion(d, v, ST.datos.config) === anioB).length;
+    if (fuera) {
+      nota.textContent = "Incluye " + plural(fuera, "día", "días") + " de " + (anioB + 1) + " que cuentan para " + anioB + ".";
+      nota.classList.remove("hidden");
+    } else if (anioB !== yearOf(hoy0) && anioB !== UI.anio) {
+      nota.textContent = "El calendario muestra " + UI.anio + "; las bolsas, " + anioB + ".";
+      nota.classList.remove("hidden");
+    } else nota.classList.add("hidden");
+    const s = ST.motor.saldo(anioB, ST.datos, hoy0);
     const v = ST.datos.config.ventanaNavidad;
     const tarjeta = (cls, nombre, sub, b) => {
       const base = Math.max(b.cupo, b.asignados) || 1;
@@ -1159,7 +1202,7 @@
   }
 
   function renderAvisos() {
-    const av = ST.motor.avisos(UI.anio, ST.datos, todayStr()).concat(avisosOficiales());
+    const av = ST.motor.avisos(UI.anioBolsas, ST.datos, todayStr()).concat(avisosOficiales());
     $("alertasCard").classList.toggle("hidden", av.length === 0);
     $("alertas").innerHTML = av.map((a) => '<li class="' + a.nivel + '">' + esc(a.texto) + "</li>").join("");
   }
@@ -1767,9 +1810,9 @@
       const c = ST.datos.config;
       $("cfgCupoOrd").value = c.cupoOrdinario;
       $("cfgCupoNav").value = c.cupoNavidad;
-      $("cfgNavDesde").value = c.ventanaNavidad.desde;
-      $("cfgNavHasta").value = c.ventanaNavidad.hasta;
-      $("cfgProrroga").value = c.prorrogaOrdinarios || "";
+      $("cfgNavDesde").value = aDiaMes(c.ventanaNavidad.desde);
+      $("cfgNavHasta").value = aDiaMes(c.ventanaNavidad.hasta);
+      $("cfgProrroga").value = aDiaMes(c.prorrogaOrdinarios || "");
     }
     $("connInfo").innerHTML = esc(conectado()
       ? "Conectado a " + a.owner + "/" + a.repo + " (" + a.path + ")." + describirPendientes()
@@ -1949,6 +1992,7 @@
       if (UI.mes > 11) { UI.mes = 0; UI.anio++; }
     } else {
       UI.anio += delta;
+      UI.anioBolsas = UI.anio;
     }
     render();
   }
@@ -1956,7 +2000,10 @@
   function enlazar() {
     $("prevBtn").addEventListener("click", () => mover(-1));
     $("nextBtn").addEventListener("click", () => mover(1));
+    $("bolsasPrev").addEventListener("click", () => { UI.anioBolsas--; renderBolsas(); renderAvisos(); });
+    $("bolsasNext").addEventListener("click", () => { UI.anioBolsas++; renderBolsas(); renderAvisos(); });
     $("todayBtn").addEventListener("click", () => {
+      UI.anioBolsas = anioBolsasPorDefecto();
       const h = todayStr();
       UI.anio = yearOf(h);
       UI.mes = parse(h).getUTCMonth();
@@ -2220,18 +2267,19 @@
     // Ajustes: cupos
     $("saveCuposBtn").addEventListener("click", () => {
       const ord = Number($("cfgCupoOrd").value), nav = Number($("cfgCupoNav").value);
-      const desde = $("cfgNavDesde").value.trim(), hasta = $("cfgNavHasta").value.trim();
+      const desde = deDiaMes($("cfgNavDesde").value), hasta = deDiaMes($("cfgNavHasta").value);
       if (!Number.isInteger(ord) || !Number.isInteger(nav) || ord < 0 || nav < 0) {
         toast("Los días tienen que ser números enteros.", "warn");
         return;
       }
-      if (!/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(desde) || !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(hasta)) {
-        toast("La ventana de Navidad va en formato MM-DD, por ejemplo 12-20 y 01-07.", "warn");
+      if (!desde || !hasta) {
+        toast("La ventana de Navidad va en formato día/mes, por ejemplo 20/12 y 07/01.", "warn");
         return;
       }
-      const prorroga = $("cfgProrroga").value.trim();
-      if (prorroga && !/^01-(0[1-9]|[12]\d|3[01])$|^0[23]-(0[1-9]|[12]\d|3[01])$/.test(prorroga)) {
-        toast("La prórroga va en formato MM-DD de enero a marzo, por ejemplo 01-31. Déjala vacía si no hay prórroga.", "warn");
+      const textoProrroga = $("cfgProrroga").value.trim();
+      const prorroga = textoProrroga ? deDiaMes(textoProrroga) : "";
+      if (textoProrroga && (!prorroga || prorroga > "03-31")) {
+        toast("La prórroga va en formato día/mes, entre enero y marzo, por ejemplo 06/01. Déjala vacía si no hay prórroga.", "warn");
         return;
       }
       document.activeElement && document.activeElement.blur();
