@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.2.0";
+  const APP_VERSION = "1.3.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -288,7 +288,7 @@
           cur.fin = s;
           cur.fechas.push(s);
         } else {
-          cur = { inicio: s, fin: s, bolsa: v.bolsa, estado: v.estado, fechas: [s] };
+          cur = { inicio: s, fin: s, bolsa: v.bolsa, estado: v.estado, anio, fechas: [s] };
           grupos.push(cur);
         }
       }
@@ -435,6 +435,25 @@
   ST.datos = aplicarOps(ST.base, ST.ops);
   ST.motor = crearMotor(indexarOficial(ST.oficial));
 
+  /* Diagnóstico: de dónde salen los datos en cada arranque (visible en Ajustes) */
+  const DIAG = {
+    arranque: new Date().toLocaleTimeString("es-ES"),
+    local: Object.keys(ST.base.vacaciones).length,
+    pendientes: ST.ops.length,
+    controladoPorSW: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
+    descarga: "sin intentar",
+    errores: []
+  };
+  function anotarError(msg) {
+    DIAG.errores.push(new Date().toLocaleTimeString("es-ES") + " " + msg);
+    if (DIAG.errores.length > 5) DIAG.errores.shift();
+  }
+  window.addEventListener("error", (e) => {
+    anotarError((e.message || "error") + (e.filename ? " (" + e.filename.split("/").pop() + ":" + e.lineno + ")" : ""));
+    try { toast("Ha fallado algo en la app: " + (e.message || "error") + ". Recarga la página; el detalle está en Ajustes.", "err"); } catch (x) { /* nada */ }
+  });
+  window.addEventListener("unhandledrejection", (e) => anotarError("promesa: " + (e.reason && e.reason.message ? e.reason.message : e.reason)));
+
   const conectado = () => !!(ST.ajustes.owner && ST.ajustes.repo && ST.ajustes.token);
 
   /* ------------------------------------------------------------------------
@@ -485,9 +504,11 @@
     try {
       res = await fetch(apiUrl(), { headers: cabeceras(), cache: "no-store" });
     } catch (e) {
+      DIAG.descarga = "sin conexión " + horaCorta();
       setSync("err", "Sin conexión" + describirPendientes());
       return false;
     }
+    if (!res.ok) DIAG.descarga = "error " + res.status + " " + horaCorta();
     if (res.status === 404) {
       // El archivo aún no existe: se creará con lo que haya en este dispositivo
       ST.sha = null;
@@ -504,14 +525,29 @@
       setSync("err", "Error GitHub " + res.status);
       return false;
     }
-    const json = await res.json();
+    let remoto;
+    let json;
     try {
-      ST.base = normalizar(JSON.parse(b64decode(json.content)));
+      json = await res.json();
+      remoto = normalizar(JSON.parse(b64decode(json.content || "")));
     } catch (e) {
+      DIAG.descarga = "respuesta ilegible " + horaCorta();
+      anotarError("datos.json ilegible: " + e.message);
       setSync("err", "datos.json no es válido");
-      toast("El archivo datos.json del repositorio no se puede leer.", "err");
+      toast("No he podido leer tus datos de GitHub; sigo con los de este dispositivo.", "err");
       return false;
     }
+    const nRemoto = Object.keys(remoto.vacaciones).length;
+    const nLocal = Object.keys(ST.base.vacaciones).length;
+    if (nRemoto === 0 && nLocal > 0 && !ST.ops.length) {
+      // Protección: nunca sustituir datos buenos por una respuesta vacía
+      DIAG.descarga = "GitHub devolvió 0 días (se ignora) " + horaCorta();
+      anotarError("descarga vacía ignorada; se mantienen " + nLocal + " días locales");
+      setSync("err", "Respuesta vacía de GitHub; uso los datos de este dispositivo");
+      return false;
+    }
+    ST.base = remoto;
+    DIAG.descarga = "correcta " + horaCorta() + " · " + nRemoto + " días · versión " + String(json.sha).slice(0, 7);
     ST.sha = json.sha;
     guardarLS(LS.base, ST.base);
     guardarLS(LS.sha, ST.sha);
@@ -910,7 +946,7 @@
     const v = D.vacaciones[s];
     if (v) {
       const anioI = M.anioImputacion(s, v, D.config);
-      tags.push('<span class="tag ' + (v.bolsa === "navidad" ? "n" : "o") + '">Vacaciones ' + BOLSAS[v.bolsa] + " de " + anioI + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
+      tags.push('<span class="tag ' + (v.bolsa === "navidad" ? "n" : "o") + '">' + (v.bolsa === "navidad" ? "★ Navidad" : "Ordinaria") + " · cuenta para " + anioI + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
     } else if (M.esLaborable(s)) tags.push('<span class="tag">Laborable</span>');
     el.innerHTML = "<b>" + cap(fechaLarga(s)) + "</b><div class='tags'>" + tags.join(" ") + "</div>";
     if (v) {
@@ -996,9 +1032,12 @@
       if (modo === "navidad") {
         if (anioNav === null) { r.fuera.push(d); continue; }
         bolsa = "navidad"; anio = anioNav;
-      } else if (modo === "auto") {
-        const ko = clave("ordinaria", yearOf(d));
-        if (r.libres[ko] <= 0 && anioNav !== null && r.libres[clave("navidad", anioNav)] > 0) {
+      } else if (modo === "auto" && anioNav !== null) {
+        if (anioNav < yearOf(d)) {
+          // Enero dentro de la ventana: primero los días de Navidad del año anterior, que caducan el 7 de enero
+          if (r.libres[clave("navidad", anioNav)] > 0) { bolsa = "navidad"; anio = anioNav; }
+        } else if (r.libres[clave("ordinaria", anioNav)] <= 0 && r.libres[clave("navidad", anioNav)] > 0) {
+          // Diciembre: primero los ordinarios del año y, cuando se acaban, los de Navidad
           bolsa = "navidad"; anio = anioNav;
         }
       }
@@ -1022,13 +1061,13 @@
     }
     const fest = (ST.oficial && ST.oficial.festivos) || {};
     const hoy = todayStr();
-    const nOrd = r.dias.filter((x) => x.bolsa === "ordinaria").length;
-    const nNav = r.dias.length - nOrd;
-    const partes = [];
-    if (nOrd) partes.push(nOrd + " de la bolsa ordinaria");
-    if (nNav) partes.push(nNav + " de la bolsa de Navidad");
+    const grupos = {};
+    for (const x of r.dias) {
+      const k = (x.bolsa === "navidad" ? "★ Navidad " : "Ordinaria ") + x.anio;
+      grupos[k] = (grupos[k] || 0) + 1;
+    }
     let html = '<div class="big">' + plural(r.dias.length, "día de vacaciones", "días de vacaciones") + "</div>";
-    html += "<div>" + partes.join(" y ") + ".</div>";
+    html += "<div>Se descuentan de: " + Object.entries(grupos).map(([k, n]) => "<b>" + n + " de " + k + "</b>").join(" y ") + ".</div>";
 
     // Descanso total: se alarga con los fines de semana y festivos que lo rodean
     let a = r.dias[0].d, b = r.dias[r.dias.length - 1].d;
@@ -1169,7 +1208,7 @@
         '<span class="stripe"></span>' +
         '<div class="periodo-main"><b>' + rangoTexto(p.inicio, p.fin) + "</b> " +
         '<span class="badge ' + (pasado ? "gastado" : p.estado) + '">' + (pasado ? "Disfrutado" : ESTADOS[p.estado]) + "</span>" +
-        '<div class="periodo-meta">' + BOLSAS[p.bolsa] + " · " + meta.join(" · ") + "</div></div>" +
+        '<div class="periodo-meta">' + (p.bolsa === "navidad" ? "★ Navidad " : "Ordinaria ") + p.anio + " · " + meta.join(" · ") + "</div></div>" +
         '<div class="periodo-actions">' +
         '<select data-estado="' + i + '" aria-label="Estado en RR. HH.">' +
         Object.keys(ESTADOS).map((k) => '<option value="' + k + '"' + (k === p.estado ? " selected" : "") + ">" + ESTADOS[k] + "</option>").join("") +
@@ -1277,9 +1316,13 @@
       $("cfgNavDesde").value = c.ventanaNavidad.desde;
       $("cfgNavHasta").value = c.ventanaNavidad.hasta;
     }
-    $("connInfo").textContent = conectado()
+    $("connInfo").innerHTML = esc(conectado()
       ? "Conectado a " + a.owner + "/" + a.repo + " (" + a.path + ")." + describirPendientes()
-      : "Sin conectar: los cambios se guardan solo en este dispositivo.";
+      : "Sin conectar: los cambios se guardan solo en este dispositivo.") +
+      "<br><small>Diagnóstico · arranque " + esc(DIAG.arranque) + " · datos guardados en este dispositivo: " + DIAG.local + " días" +
+      (DIAG.pendientes ? " + " + DIAG.pendientes + " cambios sin subir" : "") + " · service worker: " + (DIAG.controladoPorSW ? "sí" : "no") +
+      " · descarga de GitHub: " + esc(DIAG.descarga) + " · versión de la app " + APP_VERSION +
+      (DIAG.errores.length ? "<br>Errores: " + DIAG.errores.map(esc).join(" | ") : "") + "</small>";
 
     const cu = ST.datos.custodia;
     $("custodiaBase").innerHTML = cu.base

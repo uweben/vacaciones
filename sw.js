@@ -1,6 +1,6 @@
 /* Service worker: permite instalar la app y abrirla sin conexión.
    Solo gestiona archivos de esta web; las llamadas a GitHub pasan directas. */
-const CACHE = "vacaciones-v1.2.0";
+const CACHE = "vacaciones-v1.3.0";
 const ARCHIVOS = [
   "./",
   "index.html",
@@ -33,8 +33,9 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // «no-cache»: se pregunta siempre al servidor si hay versión nueva (evita mezclar archivos viejos y nuevos)
   e.respondWith(
-    fetch(req)
+    fetch(req.url, { cache: "no-cache", credentials: "same-origin" })
       .then((res) => {
         if (res && res.status === 200) {
           const copia = res.clone();
