@@ -226,7 +226,7 @@ const parseKey=k=>{const [y,m,d]=k.split("-").map(Number);return {y,m:m-1,d}};
 const eur=v=>new Intl.NumberFormat("es-ES",{style:"currency",currency:"EUR"}).format(v);
 const num=v=>new Intl.NumberFormat("es-ES",{maximumFractionDigits:2}).format(v);
 const fechaES=k=>{const p=parseKey(k);return `${pad(p.d)}/${pad(p.m+1)}/${p.y}`};
-let PRIV=(()=>{try{return localStorage.getItem("nin.privado")==="1"}catch(e){return false}})();
+let PRIV=true; // siempre se abre con los importes ocultos
 const MASK="•••";
 /** Importe para la pantalla: oculto si está activado el ojo */
 const eurV=v=>PRIV?MASK+" €":eur(v);
@@ -774,7 +774,7 @@ function pintarOjo(){
   const b=$("eye");b.innerHTML=PRIV?OJO_NO:OJO;b.setAttribute("aria-pressed",String(PRIV));
   b.title=PRIV?"Mostrar importes":"Ocultar importes";b.setAttribute("aria-label",b.title);
 }
-$("eye").onclick=()=>{PRIV=!PRIV;try{localStorage.setItem("nin.privado",PRIV?"1":"0")}catch(e){}pintarOjo();$("settings").dataset.built="";render();toast(PRIV?"Importes ocultos":"Importes visibles")};
+$("eye").onclick=()=>{PRIV=!PRIV;pintarOjo();$("settings").dataset.built="";render();toast(PRIV?"Importes ocultos":"Importes visibles")};
 pintarOjo();
 $("ovclose").onclick=()=>{$("overlay").hidden=true};
 $("overlay").addEventListener("click",e=>{if(e.target.id==="overlay")$("overlay").hidden=true});
