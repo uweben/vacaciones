@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.5.1";
+  const APP_VERSION = "1.5.2";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -1601,46 +1601,80 @@
       '</tbody><tfoot><tr><td>Total</td><td>' + tot.lab + "</td><td>" + tot.fest + "</td>" + celdaVac(tot).replace('<div class="vbar">', '<div class="vbar" style="display:none">') + "<td>" + tot.trab + "</td><td>" + tot.sinColeLab + "</td><td>" + tot.sinNinos + '</td><td class="' + (tot.cubrir ? "cub" : "") + '">' + tot.cubrir + "</td></tr></tfoot>";
   }
 
+  /** Agrupa las opciones de puente por bloques de festivos cercanos (a 10 días o menos) */
+  function bloquesDePuentes(anio) {
+    const fest = (ST.oficial && ST.oficial.festivos) || {};
+    const opciones = ST.motor.puentes(anio);
+    const fechas = Object.keys(fest).filter((d) => d >= addDays(anio + "-01-01", -12) && d <= addDays(anio + "-12-31", 12)).sort();
+    const bloques = [];
+    for (const d of fechas) {
+      const ult = bloques[bloques.length - 1];
+      if (ult && diffDays(ult.hasta, d) <= 10) {
+        ult.hasta = d;
+        ult.festivos.push(d);
+      } else bloques.push({ desde: d, hasta: d, festivos: [d], opciones: [] });
+    }
+    for (const op of opciones) {
+      const b = bloques.find((x) => op.festivos.some((f) => f >= x.desde && f <= x.hasta));
+      if (b) b.opciones.push(op);
+    }
+    return bloques
+      .filter((b) => b.opciones.length)
+      .map((b) => {
+        b.nombre = Array.from(new Set(b.festivos.map((d) => fest[d].nombre.replace(/ \(traslado.*\)$/, "")))).join(" · ");
+        b.opciones.sort((x, y) => x.gasto - y.gasto || y.total - x.total || (x.dias[0] < y.dias[0] ? -1 : 1));
+        return b;
+      })
+      .sort((x, y) => (x.desde < y.desde ? -1 : 1));
+  }
+
   function renderPuentes() {
     const hoy = todayStr();
-    const todos = ST.motor.puentes(UI.anio);
-    const futuros = todos.filter((p) => p.dias[0] > hoy);
-    const pasados = todos.filter((p) => p.dias[0] <= hoy);
-    const lista = (UI.verPasados ? futuros.concat(pasados) : futuros).slice(0, 30);
     const cont = $("puentesList");
-    if (!todos.length) {
+    const bloques = bloquesDePuentes(UI.anio);
+    if (!bloques.length) {
       cont.innerHTML = '<div class="empty">No hay festivos cargados para ' + UI.anio + ". Pide a Claude que cargue el calendario oficial de ese año.</div>";
       return;
     }
-    const pie = pasados.length
-      ? '<button class="ghost-btn dark" type="button" id="togglePasados">' + (UI.verPasados ? "Ocultar los ya pasados" : "Ver también " + plural(pasados.length, "puente ya pasado", "puentes ya pasados")) + "</button>"
+    const opcionesTodas = [];
+    let pasados = 0;
+    const html = bloques.map((b) => {
+      const vigentes = b.opciones.filter((o) => o.dias[0] > hoy);
+      const pasado = vigentes.length === 0;
+      if (pasado) pasados++;
+      if (pasado && !UI.verPasados) return "";
+      const lista = pasado ? b.opciones : vigentes;
+      const filas = lista.map((o) => {
+        const idx = opcionesTodas.push(o) - 1;
+        const asignados = o.dias.filter((d) => ST.datos.vacaciones[d]);
+        const estados = Array.from(new Set(asignados.map((d) => ST.datos.vacaciones[d].estado)));
+        const completo = asignados.length === o.dias.length;
+        const sem = resumenSemanas(o.inicio, o.fin);
+        const cole = diasSinCole(o.inicio, o.fin);
+        const tags = [];
+        if (sem) tags.push('<span class="' + sem.cls + '">' + sem.texto + "</span>");
+        if (cole) tags.push('<span class="s">' + plural(cole, "día sin cole", "días sin cole") + "</span>");
+        let marca = "";
+        if (completo) marca = '<span class="hecho ' + (estados.length === 1 ? estados[0] : "plan") + '">✓ ' + (estados.length === 1 ? ESTADOS[estados[0]] : "Ya lo tienes") + "</span>";
+        else if (asignados.length) marca = '<span class="parcial">' + asignados.length + " de " + o.dias.length + " ya asignados</span>";
+        const boton = pasado || completo ? "" : '<button class="primary-btn small" type="button" data-puente="' + idx + '">Planificar</button>';
+        return '<li class="opcion' + (completo ? " tiene" : "") + '">' +
+          '<div class="op-main"><div class="op-linea">Pides <b>' + o.dias.map((d) => fechaCorta(d)).join(", ") + '</b> <span class="flecha">→</span> <b class="libres">' + o.total + " días libres</b></div>" +
+          '<div class="op-sub">Del ' + rangoTexto(o.inicio, o.fin) + " · gastas " + plural(o.gasto, "día", "días") + (tags.length ? " · " : "") + '<span class="puente-tags">' + tags.join("") + "</span></div></div>" +
+          '<div class="op-accion">' + marca + boton + "</div></li>";
+      }).join("");
+      return '<article class="bloque' + (pasado ? " pasado" : "") + '"><header><b>' + esc(b.nombre) + "</b><span>" + (b.desde === b.hasta ? fechaCorta(b.desde, true) : rangoTexto(b.desde, b.hasta)) + (pasado ? " · ya pasado" : "") + "</span></header><ul>" + filas + "</ul></article>";
+    }).join("");
+    const pie = pasados
+      ? '<div class="puentes-pie"><button class="ghost-btn dark" type="button" id="togglePasados">' + (UI.verPasados ? "Ocultar los ya pasados" : "Ver también " + plural(pasados, "puente ya pasado", "puentes ya pasados")) + "</button></div>"
       : "";
-    const fest = (ST.oficial && ST.oficial.festivos) || {};
-    cont.innerHTML = lista.map((p, i) => {
-      const pasado = p.dias[0] <= hoy;
-      const asignados = p.dias.filter((d) => ST.datos.vacaciones[d]).length;
-      const nombres = Array.from(new Set(p.festivos.map((d) => fest[d] && fest[d].nombre).filter(Boolean)));
-      const sem = resumenSemanas(p.inicio, p.fin);
-      const cole = diasSinCole(p.inicio, p.fin);
-      const tags = [];
-      if (sem) tags.push('<span class="' + sem.cls + '">' + sem.texto + "</span>");
-      if (cole) tags.push('<span class="s">' + plural(cole, "día sin cole", "días sin cole") + "</span>");
-      if (asignados === p.dias.length) tags.push('<span class="ok">Ya lo tienes</span>');
-      else if (asignados) tags.push('<span class="ok">' + asignados + " de " + p.dias.length + " ya asignados</span>");
-      if (pasado) tags.push("<span>Ya pasado</span>");
-      return '<div class="puente">' +
-        '<div class="puente-head"><b>' + esc(nombres.join(" + ") || "Puente") + '</b><span class="ratio">' + p.total + " días por " + p.gasto + "</span></div>" +
-        '<div class="puente-body">Pides <b>' + p.dias.map((d) => fechaCorta(d)).join(", ") + "</b> y descansas del " + rangoTexto(p.inicio, p.fin) + ".</div>" +
-        '<div class="puente-tags">' + tags.join("") + "</div>" +
-        (pasado || asignados === p.dias.length ? "" : '<button class="primary-btn small" type="button" data-puente="' + i + '">Planificar este puente</button>') +
-        "</div>";
-    }).join("") + (lista.length ? "" : '<div class="empty">No quedan puentes por delante en ' + UI.anio + ".</div>") + (pie ? '<div class="puentes-pie">' + pie + "</div>" : "");
+    cont.innerHTML = (html || '<div class="empty">No quedan puentes por delante en ' + UI.anio + ".</div>") + pie;
     const tg = $("togglePasados");
     if (tg) tg.addEventListener("click", () => { UI.verPasados = !UI.verPasados; renderPuentes(); });
     cont.querySelectorAll("[data-puente]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const p = lista[Number(btn.dataset.puente)];
-        abrirFormulario({ desde: p.dias[0], hasta: p.dias[p.dias.length - 1], bolsa: "auto" });
+        const o = opcionesTodas[Number(btn.dataset.puente)];
+        abrirFormulario({ desde: o.dias[0], hasta: o.dias[o.dias.length - 1], bolsa: "auto" });
       });
     });
   }
