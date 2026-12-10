@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.11.0";
+  const APP_VERSION = "1.11.1";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -1322,7 +1322,7 @@
     if (s) $("dayNinos").dataset.d = s;
     if (!s) {
       el.innerHTML = UI.tool === "ver"
-        ? "<b>Toca o señala un día para ver sus detalles.</b><div class='tags'>Para planificar vacaciones usa «＋ Añadir vacaciones».</div>"
+        ? "<b>Señala un día para ver sus detalles; haz clic para dejarlo fijo.</b><div class='tags'>Para planificar vacaciones usa «＋ Añadir vacaciones».</div>"
         : "<b>Marcado rápido: " + esc(document.querySelector('.tool[data-tool="' + UI.tool + '"]').textContent.trim()) + "</b><div class='tags'>Toca un día del calendario" + (UI.rango ? " (primero el inicio y después el final)" : "") + ".</div>";
       return;
     }
@@ -1344,7 +1344,14 @@
       const anioI = M.anioImputacion(s, v, D.config);
       tags.push('<span class="tag ' + (v.bolsa === "navidad" ? "n" : "o") + '">' + (v.bolsa === "navidad" ? "★ Navidad" : "Ordinaria") + " · cuenta para " + anioI + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
     } else if (M.esLaborable(s)) tags.push('<span class="tag">Laborable</span>');
-    el.innerHTML = "<b>" + cap(fechaLarga(s)) + "</b><div class='tags'>" + tags.join(" ") + "</div>";
+    const pin = UI.tool === "ver" && !esMovil()
+      ? (UI.fijado
+        ? ' <button type="button" class="pin on" id="pinBtn" title="Soltar (Esc o clic otra vez en el día)">Fijado ✕</button>'
+        : ' <span class="pin">Clic en el día para fijarlo</span>')
+      : "";
+    el.innerHTML = "<b>" + cap(fechaLarga(s)) + "</b>" + pin + "<div class='tags'>" + tags.join(" ") + "</div>";
+    const pb = $("pinBtn");
+    if (pb) pb.onclick = () => { UI.fijado = false; render(); };
     if (v) {
       btn.textContent = "Editar periodo";
       btn.dataset.accion = "editar";
@@ -2138,8 +2145,16 @@
     } else {
       UI.anio += delta;
       UI.anioBolsas = UI.anio;
+      UI.fijado = false;
     }
     render();
+    // Al cambiar de año, subir al principio del calendario (enero) si estabas más abajo
+    if (UI.vista === "calendario" && !esMovil()) {
+      const g = $("calendarGrid");
+      const alto = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--topbar-h")) || 60;
+      const top = g.getBoundingClientRect().top - alto - 12;
+      if (top < 0) window.scrollTo({ top: window.scrollY + top, behavior: "smooth" });
+    }
   }
 
   function enlazar() {
@@ -2153,6 +2168,7 @@
       UI.anio = yearOf(h);
       UI.mes = parse(h).getUTCMonth();
       UI.sel = h;
+      UI.fijado = true;
       UI.vista = "calendario";
       render();
       const el = document.querySelector('.day[data-d="' + h + '"]');
@@ -2183,10 +2199,19 @@
     });
     $("calendarGrid").addEventListener("click", (e) => {
       const b = e.target.closest(".day[data-d]");
-      if (b) tocarDia(b.dataset.d);
+      if (!b) return;
+      if (UI.tool === "ver") {
+        // Clic: fija el día en el recuadro. Otro clic en el mismo día lo suelta.
+        UI.fijado = !(UI.fijado && UI.sel === b.dataset.d);
+      }
+      tocarDia(b.dataset.d);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && UI.fijado && !document.querySelector(".modal:not(.hidden)")) { UI.fijado = false; render(); }
     });
     $("calendarGrid").addEventListener("mouseover", (e) => {
-      if (UI.tool !== "ver" || esMovil()) return;
+      // Si hay un día fijado, pasar el puntero no cambia el recuadro
+      if (UI.tool !== "ver" || esMovil() || UI.fijado) return;
       const b = e.target.closest(".day[data-d]");
       if (b && b.dataset.d !== UI.sel) {
         UI.sel = b.dataset.d;

@@ -1,6 +1,6 @@
 /* Service worker: permite instalar la app y abrirla sin conexión.
    Solo gestiona archivos de esta web; las llamadas a GitHub pasan directas. */
-const CACHE = "vacaciones-v1.11.3";
+const CACHE = "vacaciones-v1.11.4";
 const ARCHIVOS = [
   "./",
   "index.html",
