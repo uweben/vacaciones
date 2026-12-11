@@ -656,3 +656,41 @@ body.modal-open { overflow: hidden; }
 .pin { display: inline-block; margin-left: 8px; font-size: 11.5px; font-weight: 600; color: var(--muted); vertical-align: middle; }
 button.pin.on { border: 1px solid var(--ord); color: var(--ord); background: #eef2fc; border-radius: 999px; padding: 2px 9px; cursor: pointer; }
 button.pin.on:hover { background: #dfe7fa; }
+
+/* ---------- Varias personas ---------- */
+.day .ov { position: absolute; left: 4px; right: 4px; height: 3px; border-radius: 2px; background: var(--oc); z-index: 2; pointer-events: none; }
+.day .ov.e-plan { background: repeating-linear-gradient(90deg, var(--oc) 0 3px, transparent 3px 5px); }
+.day .ov.e-pendiente { opacity: .75; }
+.day .oc { position: absolute; top: 0; right: 0; width: 0; height: 0; border-top: 9px solid var(--oc); border-left: 9px solid transparent; border-top-right-radius: 6px; z-index: 2; pointer-events: none; }
+.capas-otros { display: flex; flex-direction: column; gap: 7px; }
+.capas-otros:empty { display: none; }
+.lg-ov { display: inline-block; width: 16px; height: 4px; border-radius: 2px; background: var(--oc); vertical-align: middle; margin-right: 6px; }
+.lg-oc { display: inline-block; width: 0; height: 0; border-top: 10px solid var(--oc); border-left: 10px solid transparent; vertical-align: middle; margin-right: 6px; }
+.day-detail .tags.otros { margin-top: 4px; }
+.day-detail .tag.ot { background: color-mix(in srgb, var(--oc) 12%, #fff); color: var(--oc); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc) 35%, #fff); }
+.day-detail .tag.ot-btn { border: 1px dashed var(--oc); color: var(--oc); background: #fff; cursor: pointer; font: inherit; font-size: 11.5px; }
+.day-detail .tag.ot-btn:hover { background: color-mix(in srgb, var(--oc) 10%, #fff); }
+.tag-vacia { font-size: 11.5px; color: var(--muted); }
+body.sin-portal .portal-banner-slot, body.sin-portal #bolsasPortal { display: none !important; }
+.copiar-seg { display: flex; gap: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 3px; margin: 4px 0 10px; }
+.copiar-seg button { flex: 1; border: 0; border-radius: 999px; background: transparent; padding: 7px 10px; font: inherit; font-weight: 600; cursor: pointer; }
+.copiar-seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.copiar-lista { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.copiar-lista li { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.copiar-lista small { display: block; color: var(--muted); font-size: 12px; }
+.sigue-box { background: #f6f3ff; border: 1px solid #ddd3fb; border-radius: 10px; padding: 10px 12px; margin: 8px 0 12px; }
+.u-persona, .u-lector { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.u-persona.baja { opacity: .65; }
+.u-cab small { display: block; color: var(--muted); font-size: 12px; }
+.u-ve { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; align-items: center; }
+.u-ve > span { font-weight: 600; color: var(--muted); }
+.u-alta summary, .u-nueva summary { cursor: pointer; font-weight: 600; font-size: 13px; padding: 4px 0; }
+.u-alta ol { padding-left: 18px; margin: 6px 0; }
+.enlace-box { display: flex; gap: 6px; align-items: center; }
+.enlace-box input { flex: 1; min-width: 0; font-size: 12px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: #f6f7fb; }
+.enlace-box a { text-decoration: none; }
+.bloqueo { position: fixed; inset: 0; z-index: 200; background: rgba(15, 20, 35, .92); display: flex; align-items: center; justify-content: center; color: #fff; text-align: center; padding: 24px; }
+
+.day-detail:has(.con-otros) { height: 92px; }
+.day-detail-info.con-otros b { display: inline-block; max-width: calc(100% - 120px); vertical-align: middle; }
+@media (max-width: 760px) { .day-detail:has(.con-otros) { height: 102px; } }

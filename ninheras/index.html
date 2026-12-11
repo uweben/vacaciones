@@ -356,16 +356,22 @@ function diff(a,b,p,out){
 }
 function aplicar(base,ops){let d=clone(base);for(const op of ops)d=V.aplicarOp(d,op);return d}
 
-function Store(path,lsKey){
-  this.path=path;this.lsKey=lsKey;
+function Store(path,lsKey,propio){
+  this.path=path;this.lsKey=lsKey;this.propio=propio||null;
   const c=(()=>{try{return JSON.parse(localStorage.getItem(lsKey)||"null")}catch(e){return null}})()||{};
-  this.base=c.base||null;this.local=c.local||null;this.sha=c.sha||null;this.busy=false;this.t=null;
+  this.base=c.base||null;this.local=c.local||null;this.sha=c.sha||null;this.repo=c.repo||null;this.busy=false;this.t=null;
 }
-Store.prototype.persist=function(){try{localStorage.setItem(this.lsKey,JSON.stringify({base:this.base,local:this.local,sha:this.sha}))}catch(e){}};
-Store.prototype.url=function(){const a=ajustes();return `https://api.github.com/repos/${encodeURIComponent(a.owner)}/${encodeURIComponent(a.repo)}/contents/${this.path}`};
+Store.prototype.persist=function(){try{localStorage.setItem(this.lsKey,JSON.stringify({base:this.base,local:this.local,sha:this.sha,repo:this.repo}))}catch(e){}};
+/** Niñeras vive en su propio repositorio privado si existe; si no, en el de vacaciones */
+Store.prototype.candidatos=function(){const a=ajustes();return this.propio?[this.propio,a.repo]:[a.repo]};
+Store.prototype.url=function(repo){const a=ajustes();return `https://api.github.com/repos/${encodeURIComponent(a.owner)}/${encodeURIComponent(repo||this.repo||ajustes().repo)}/contents/${this.path}`};
 Store.prototype.headers=function(){return {Authorization:"Bearer "+ajustes().token,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}};
 Store.prototype.pull=async function(){
-  const res=await fetch(this.url(),{headers:this.headers(),cache:"no-store"});
+  let res=null;
+  for(const r of this.candidatos()){
+    res=await fetch(this.url(r),{headers:this.headers(),cache:"no-store"});
+    if(res.status!==404||r===this.candidatos().slice(-1)[0]){this.repo=r;break}
+  }
   if(res.status===404){this.sha=null;return "nuevo"}
   if(!res.ok)throw new Error("GitHub "+res.status);
   const j=await res.json();
@@ -403,7 +409,7 @@ function horarioDe(n,k){return (n.horarios||[]).find((r,i)=>(r.desde?k>=r.desde:
 function ultimoFin(n){const hs=n.horarios||[];if(!hs.length||hs.some(r=>!r.hasta))return "";return hs.map(r=>r.hasta).sort().pop()}
 /** Hitos del calendario oficial: inicio de curso, último día de clase */
 function hitos(re){return ((OF&&OF.escolar)||[]).filter(e=>e.tipo==="hito"&&re.test(e.nombre||"")).map(e=>e.desde).sort()}
-const STN=new Store("ninheras.json","nin.store.v1");
+const STN=new Store("ninheras.json","nin.store.v1","vacaciones-ninheras");
 const STV=new Store("datos.json","nin.vac.v1");
 
 function cargarLocal(){
@@ -432,6 +438,8 @@ async function subir(){
   }catch(e){status("No se pudo guardar: queda en este dispositivo",true)}
 }
 async function descargar(){
+  const u=ajustes().usuario;
+  if(u&&u!=="principal"){status("Sin acceso",true);$("banner").hidden=false;$("banner").innerHTML='Esta app es solo de quien gestiona las cuentas. <a href="../">Volver a Vacaciones</a>.';let n=$("banner").nextElementSibling;while(n){if(n.tagName!=="SCRIPT")n.style.display="none";n=n.nextElementSibling}return}
   if(!conectado()){status("Sin conectar",true);$("banner").hidden=false;$("banner").innerHTML='Esta app usa la misma conexión con GitHub que la de Vacaciones. Ábrela en <a href="../">Vacaciones → Ajustes</a> en este dispositivo, pega allí el token y vuelve.';return}
   $("banner").hidden=true;
   status("Descargando…");

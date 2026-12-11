@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.11.1";
+  const APP_VERSION = "1.12.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -88,7 +88,7 @@
         prorrogaOrdinarios: "01-06",
         cuposPorAnio: {}
       },
-      custodia: { base: null, cambios: [], excepciones: {}, dias: {}, reglasEscolares: {} },
+      custodia: { base: null, cambios: [], excepciones: {}, dias: {}, reglasEscolares: {}, sigue: "" },
       vacaciones: {},
       notas: {}
     };
@@ -114,6 +114,7 @@
     d.custodia.excepciones = cu.excepciones && typeof cu.excepciones === "object" ? cu.excepciones : {};
     d.custodia.dias = cu.dias && typeof cu.dias === "object" ? cu.dias : {};
     d.custodia.reglasEscolares = cu.reglasEscolares && typeof cu.reglasEscolares === "object" ? cu.reglasEscolares : {};
+    d.custodia.sigue = typeof cu.sigue === "string" ? cu.sigue : "";
     d.vacaciones = raw.vacaciones && typeof raw.vacaciones === "object" ? raw.vacaciones : {};
     d.notas = raw.notas && typeof raw.notas === "object" ? raw.notas : {};
     return d;
@@ -265,12 +266,17 @@
       return null;
     }
     /** Estado de un día: { sin: true | false | null, fuente, texto } */
-    function estadoDia(s, custodia) {
+    function estadoDia(s, custodia, prof) {
       const dias = custodia.dias || {};
       if (Object.prototype.hasOwnProperty.call(dias, s)) return { sin: !!dias[s], fuente: "dia", manual: true, texto: "cambiado a mano (solo ese día)" };
       const lunes = mondayOf(s);
       const exc = custodia.excepciones || {};
       if (Object.prototype.hasOwnProperty.call(exc, lunes)) return { sin: !!exc[lunes], fuente: "semana", manual: true, texto: "cambiado a mano (toda la semana)" };
+      // Sigue el calendario de otra persona: sus días, salvo lo cambiado a mano aquí
+      if (custodia.sigue && custodia._ref && custodia._ref !== custodia && (prof || 0) < 3) {
+        const r = estadoDia(s, custodia._ref, (prof || 0) + 1);
+        return { sin: r.sin, fuente: "sigue", manual: false, texto: "igual que " + (custodia._refNombre || "la otra persona") + " (" + r.texto + ")" };
+      }
       const rv = reglaVacaciones(s, custodia);
       if (rv) return { sin: rv.sin, fuente: "vacaciones", manual: false, texto: rv.texto };
       const a = reglaActiva(lunes, custodia);
@@ -577,7 +583,10 @@
     ops: "vac.ops.v1",
     sha: "vac.sha.v1",
     oficial: "vac.oficial.v1",
-    ui: "vac.ui.v1"
+    ui: "vac.ui.v1",
+    usuarios: "vac.usuarios.v1",
+    otros: "vac.otros.v1",
+    vistas: "vac.vistas.v1"
   };
   const $ = (id) => document.getElementById(id);
   const esMovil = () => window.matchMedia("(max-width: 760px)").matches;
@@ -604,10 +613,28 @@
     rango: false,
     rangoInicio: null,
     estadoDefecto: uiGuardada.estadoDefecto || "plan",
-    capas: Object.assign({ vac: "todas", ninos: true, escolar: true, festivos: true, cubrir: true, resumen: true }, uiGuardada.capas || {}),
+    capas: Object.assign({ vac: "todas", ninos: true, escolar: true, festivos: true, cubrir: true, resumen: true, otros: {} }, uiGuardada.capas || {}),
     sel: null,
     verPasados: false
   };
+
+  /* Enlace de alta: #alta=… configura este dispositivo para una persona (repo, archivo y token) */
+  (function leerEnlaceAlta() {
+    const m = /^#alta=([A-Za-z0-9_-]+)/.exec(location.hash || "");
+    if (!m) return;
+    try {
+      const b = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      const j = JSON.parse(decodeURIComponent(escape(atob(b + "===".slice((b.length + 3) % 4)))));
+      const prev = leerLS(LS.ajustes, {});
+      if ((prev.usuario || "principal") !== j.u || prev.path !== j.p) {
+        // Otra persona en este dispositivo: se empieza de cero con sus datos
+        for (const k of [LS.base, LS.ops, LS.sha, LS.otros, LS.vistas]) localStorage.removeItem(k);
+      }
+      guardarLS(LS.ajustes, { owner: j.o, repo: j.r, path: j.p, token: j.t, usuario: j.u });
+      sessionStorage.setItem("vac.bienvenida", "1");
+    } catch (e) { /* enlace dañado: se ignora */ }
+    history.replaceState(null, "", location.pathname + location.search);
+  })();
 
   const ajustesDef = (() => {
     const host = location.hostname;
@@ -621,13 +648,16 @@
     ops: leerLS(LS.ops, []),
     sha: leerLS(LS.sha, null),
     oficial: leerLS(LS.oficial, null),
+    usuarios: leerLS(LS.usuarios, null),
+    otros: leerLS(LS.otros, {}),
     datos: null,
     motor: null,
     enVuelo: false,
     timer: null,
     estadoSync: "local"
   };
-  ST.datos = aplicarOps(ST.base, ST.ops);
+  for (const id of Object.keys(ST.otros || {})) if (ST.otros[id] && ST.otros[id].datos) ST.otros[id].datos = normalizar(ST.otros[id].datos);
+  recomponer();
   ST.motor = crearMotor(indexarOficial(ST.oficial));
   UI.anioBolsas = anioBolsasPorDefecto();
 
@@ -747,7 +777,7 @@
     ST.sha = json.sha;
     guardarLS(LS.base, ST.base);
     guardarLS(LS.sha, ST.sha);
-    ST.datos = aplicarOps(ST.base, ST.ops);
+    recomponer();
     render();
     setSync("ok", "Sincronizado " + horaCorta() + describirPendientes());
     return true;
@@ -790,9 +820,10 @@
           guardarLS(LS.base, ST.base);
           guardarLS(LS.sha, ST.sha);
           guardarLS(LS.ops, ST.ops);
-          ST.datos = aplicarOps(ST.base, ST.ops);
+          recomponer();
           setSync("ok", "Guardado " + horaCorta() + describirPendientes());
           if (ST.ops.length) programarSubida(400);
+          else programarVistas();
           return;
         }
         if (res.status === 409 || res.status === 422) {
@@ -870,7 +901,7 @@
       guardarLS(LS.base, ST.base);
     }
     guardarLS(LS.ops, ST.ops);
-    ST.datos = aplicarOps(ST.base, ST.ops);
+    recomponer();
     render();
     if (conectado()) {
       setSync("busy", "Cambios pendientes de guardar…");
@@ -892,6 +923,262 @@
     } catch (e) {
       if (!ST.oficial) toast("No se ha podido cargar el calendario oficial. Se usará la última copia guardada cuando haya conexión.", "warn");
     }
+  }
+
+
+  /* ------------------------------------------------------------------------
+     4b. Varias personas: usuarios.json, datos de los demás y vistas para lectores
+     ------------------------------------------------------------------------ */
+  const COLORES_OTROS = ["#7c3aed", "#0e7490", "#be185d", "#4d7c0f"];
+  const yo = () => ST.ajustes.usuario || "principal";
+  function persona(id) {
+    const u = ST.usuarios;
+    return (u && u.personas && u.personas[id]) || null;
+  }
+  function nombreDe(id) {
+    const p = persona(id);
+    return p && p.nombre ? p.nombre : id === yo() ? "Yo" : id;
+  }
+  /** Quien gestiona: el principal, o quien esté marcado como administrador */
+  function soyAdmin() {
+    const p = persona(yo());
+    if (!ST.usuarios) return yo() === "principal";
+    return !!(p && p.admin);
+  }
+  function puedoVer(id, que) {
+    if (id === yo()) return true;
+    if (soyAdmin()) return true;
+    const p = persona(yo());
+    return !!(p && p.ve && Array.isArray(p.ve[que]) && p.ve[que].includes(id));
+  }
+  /** Las otras personas cuyos datos se cargan aquí (en lectura) */
+  function otrosVisibles() {
+    const u = ST.usuarios;
+    if (!u || !u.personas) return [];
+    return Object.keys(u.personas).filter((id) => id !== yo() && u.personas[id].activo !== false && (puedoVer(id, "vacaciones") || puedoVer(id, "ninos")));
+  }
+  function colorDe(id) {
+    const ids = Object.keys((ST.usuarios && ST.usuarios.personas) || {}).filter((x) => x !== yo());
+    return COLORES_OTROS[Math.max(0, ids.indexOf(id)) % COLORES_OTROS.length];
+  }
+  function capaOtro(id, que) {
+    const c = (UI.capas.otros || {})[id];
+    return !c || c[que] !== false;
+  }
+  function datosOtro(id) {
+    const o = ST.otros[id];
+    return o && o.datos ? o.datos : null;
+  }
+
+  /** Recalcula los datos propios y enlaza el calendario que se sigue (si se sigue el de otra persona) */
+  function recomponer() {
+    ST.datos = aplicarOps(ST.base, ST.ops);
+    enlazarSeguimientos();
+  }
+  function enlazarRef(custodia, idRef) {
+    if (!custodia || !custodia.sigue) return;
+    let ref = null;
+    if (custodia.sigue === yo()) ref = ST.datos && ST.datos.custodia;
+    else {
+      const d = ST.otros[custodia.sigue] && ST.otros[custodia.sigue].datos;
+      ref = d ? d.custodia : null;
+    }
+    if (!ref || ref === custodia || ref._ref === custodia) return;
+    Object.defineProperty(custodia, "_ref", { value: ref, enumerable: false, configurable: true, writable: true });
+    Object.defineProperty(custodia, "_refNombre", { value: nombreDe(custodia.sigue), enumerable: false, configurable: true, writable: true });
+  }
+  function enlazarSeguimientos() {
+    if (!ST.datos) return;
+    for (const id of Object.keys(ST.otros || {})) {
+      const d = ST.otros[id] && ST.otros[id].datos;
+      if (d) enlazarRef(d.custodia);
+    }
+    enlazarRef(ST.datos.custodia);
+  }
+
+  /* --- Acceso genérico a GitHub (cualquier archivo y repositorio del mismo usuario) --- */
+  function urlArchivo(repo, path) {
+    return "https://api.github.com/repos/" + encodeURIComponent(ST.ajustes.owner) + "/" + encodeURIComponent(repo) + "/contents/" + path.split("/").map(encodeURIComponent).join("/");
+  }
+  async function ghLeer(repo, path) {
+    const res = await fetch(urlArchivo(repo, path), { headers: cabeceras(), cache: "no-store" });
+    if (res.status === 404) return null;
+    if (!res.ok) { const e = new Error("GitHub " + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    return { sha: j.sha, texto: b64decode(j.content || "") };
+  }
+  async function ghEscribir(repo, path, texto, sha, mensaje) {
+    const body = { message: mensaje, content: b64encode(texto) };
+    if (sha) body.sha = sha;
+    const res = await fetch(urlArchivo(repo, path), { method: "PUT", headers: Object.assign({ "Content-Type": "application/json" }, cabeceras()), body: JSON.stringify(body) });
+    if (!res.ok) { const e = new Error("GitHub " + res.status); e.status = res.status; throw e; }
+    return (await res.json()).content.sha;
+  }
+  async function ghBorrar(repo, path, mensaje) {
+    const a = await ghLeer(repo, path);
+    if (!a) return;
+    const res = await fetch(urlArchivo(repo, path), { method: "DELETE", headers: Object.assign({ "Content-Type": "application/json" }, cabeceras()), body: JSON.stringify({ message: mensaje, sha: a.sha }) });
+    if (!res.ok) { const e = new Error("GitHub " + res.status); e.status = res.status; throw e; }
+  }
+
+  /** Configuración inicial de personas: solo tú, como hasta ahora */
+  function usuariosIniciales() {
+    return {
+      version: 1,
+      personas: { principal: { nombre: "Yo", archivo: ST.ajustes.path || "datos.json", admin: true, activo: true, otraCasa: "", portal: true } },
+      lectores: []
+    };
+  }
+  let ESTADO_COMPARTIR = { cargado: false, error: "", bloqueado: false, publicacion: "" };
+
+  /** Descarga usuarios.json y los datos de las demás personas que se pueden ver */
+  async function cargarCompartido() {
+    if (!conectado()) return;
+    try {
+      const u = await ghLeer(ST.ajustes.repo, "usuarios.json");
+      if (u) {
+        const j = JSON.parse(u.texto);
+        ST.usuarios = j && j.personas && typeof j.personas === "object" ? j : null;
+        ST.usuariosSha = u.sha;
+      } else {
+        ST.usuarios = null;
+        ST.usuariosSha = null;
+      }
+      guardarLS(LS.usuarios, ST.usuarios);
+      const p = persona(yo());
+      ESTADO_COMPARTIR.bloqueado = !!(p && p.activo === false);
+      const nuevos = {};
+      for (const id of otrosVisibles()) {
+        const per = persona(id);
+        try {
+          const a = await ghLeer(ST.ajustes.repo, per.archivo);
+          nuevos[id] = { nombre: per.nombre, datos: a ? normalizar(JSON.parse(a.texto)) : datosVacios() };
+        } catch (e) {
+          if (ST.otros[id]) nuevos[id] = ST.otros[id];
+        }
+      }
+      ST.otros = nuevos;
+      // Se guarda sin enlaces internos
+      guardarLS(LS.otros, JSON.parse(JSON.stringify(nuevos)));
+      for (const id of Object.keys(nuevos)) nuevos[id].datos = normalizar(nuevos[id].datos);
+      ESTADO_COMPARTIR.cargado = true;
+      ESTADO_COMPARTIR.error = "";
+    } catch (e) {
+      ESTADO_COMPARTIR.error = e.message;
+      anotarError("compartido: " + e.message);
+    }
+    for (const id of Object.keys(ST.otros)) ST.otros[id].datos = normalizar(ST.otros[id].datos);
+    enlazarSeguimientos();
+    render();
+    programarVistas();
+  }
+
+  async function guardarUsuarios(mensaje) {
+    guardarLS(LS.usuarios, ST.usuarios);
+    for (let i = 0; i < 3; i++) {
+      try {
+        ST.usuariosSha = await ghEscribir(ST.ajustes.repo, "usuarios.json", JSON.stringify(ST.usuarios, null, 2) + "\n", ST.usuariosSha, "App: " + mensaje);
+        toast("Guardado: " + mensaje + ".");
+        return true;
+      } catch (e) {
+        if (e.status === 409 || e.status === 422) {
+          const a = await ghLeer(ST.ajustes.repo, "usuarios.json");
+          ST.usuariosSha = a ? a.sha : null;
+          continue;
+        }
+        toast("No he podido guardar los usuarios (" + e.message + ").", "err");
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /* --- Vistas cifradas para lectores (solo días con y sin niños) --- */
+  function b64url(bytes) {
+    let bin = "";
+    for (const x of bytes) bin += String.fromCharCode(x);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function deB64url(s) {
+    const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+    return Uint8Array.from(b, (c) => c.charCodeAt(0));
+  }
+  function nuevaClave() {
+    return b64url(crypto.getRandomValues(new Uint8Array(32)));
+  }
+  function nuevoId() {
+    return "v" + b64url(crypto.getRandomValues(new Uint8Array(9)));
+  }
+  async function cifrar(texto, clave) {
+    const k = await crypto.subtle.importKey("raw", deB64url(clave), "AES-GCM", false, ["encrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, k, new TextEncoder().encode(texto)));
+    return { v: 1, iv: b64url(iv), ct: b64url(ct) };
+  }
+  async function descifrar(obj, clave) {
+    const k = await crypto.subtle.importKey("raw", deB64url(clave), "AES-GCM", false, ["decrypt"]);
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: deB64url(obj.iv) }, k, deB64url(obj.ct));
+    return new TextDecoder().decode(pt);
+  }
+  function datosDeCasa(id) {
+    if (id === yo()) return ST.datos;
+    return datosOtro(id);
+  }
+  /** Lo que ve un lector: nombres de las dos casas y un carácter por día (1 = sin niños, 0 = con niños, - = sin datos) */
+  function contenidoVista(lector) {
+    const d = datosDeCasa(lector.casa);
+    if (!d) return null;
+    const p = persona(lector.casa) || {};
+    const desde = addDays(todayStr(), -62);
+    const hasta = addDays(todayStr(), 550);
+    let dias = "";
+    for (let x = desde; x <= hasta; x = addDays(x, 1)) {
+      const e = ST.motor.estadoDia(x, d.custodia);
+      dias += e.sin === true ? "1" : e.sin === false ? "0" : "-";
+    }
+    return { v: 1, casa: p.nombre || "", otra: p.otraCasa || "", lector: lector.nombre || "", desde, dias };
+  }
+  let timerVistas = null;
+  function programarVistas() {
+    clearTimeout(timerVistas);
+    timerVistas = setTimeout(publicarVistas, 2500);
+  }
+  async function publicarVistas() {
+    if (!conectado() || !ST.usuarios || !Array.isArray(ST.usuarios.lectores)) return;
+    const hechos = leerLS(LS.vistas, {});
+    const mias = ST.usuarios.lectores.filter((l) => l.activo !== false && (l.casa === yo() || soyAdmin()) && datosDeCasa(l.casa));
+    let publicadas = 0;
+    for (const l of mias) {
+      const c = contenidoVista(l);
+      if (!c) continue;
+      const firma = JSON.stringify(c) + "|" + l.clave;
+      if (hechos[l.id] === firma) continue;
+      try {
+        const a = await ghLeer(ST.ajustes.publico || "vacaciones", "vistas/" + l.id + ".json");
+        if (a) {
+          // Si ya está publicada igual (desde otro dispositivo), no se vuelve a subir
+          try {
+            const prev = JSON.parse(await descifrar(JSON.parse(a.texto), l.clave));
+            delete prev.actualizado;
+            if (JSON.stringify(prev) === JSON.stringify(c)) { hechos[l.id] = firma; continue; }
+          } catch (e) { /* clave cambiada: se reescribe */ }
+        }
+        const cuerpo = JSON.stringify(await cifrar(JSON.stringify(Object.assign({}, c, { actualizado: new Date().toISOString() })), l.clave));
+        await ghEscribir(ST.ajustes.publico || "vacaciones", "vistas/" + l.id + ".json", cuerpo + "\n", a ? a.sha : null, "Vista actualizada");
+        hechos[l.id] = firma;
+        publicadas++;
+      } catch (e) {
+        ESTADO_COMPARTIR.publicacion = e.status === 403 || e.status === 404
+          ? "Tu token no puede escribir en el repositorio «vacaciones»: los enlaces de los lectores no se actualizan desde este dispositivo."
+          : "No se han podido publicar las vistas (" + e.message + ").";
+        guardarLS(LS.vistas, hechos);
+        if (UI.vista === "ajustes") renderAjustes();
+        return;
+      }
+    }
+    guardarLS(LS.vistas, hechos);
+    ESTADO_COMPARTIR.publicacion = publicadas ? "Enlaces de lectores actualizados a las " + horaCorta() + "." : "";
+    if (UI.vista === "ajustes") renderAjustes();
   }
 
   /* ------------------------------------------------------------------------
@@ -1098,12 +1385,13 @@
     const c = UI.capas;
     const clases = ["v-" + UI.vista, "vf-" + c.vac];
     for (const k of ["ninos", "escolar", "festivos", "cubrir", "resumen"]) if (!c[k]) clases.push("sin-" + k);
-    const modalAbierto = ["modal", "ninosModal", "portalModal"].some((id) => !$(id).classList.contains("hidden"));
+    const modalAbierto = ["modal", "ninosModal", "portalModal", "copiarModal"].some((id) => !$(id).classList.contains("hidden"));
     if (modalAbierto) clases.push("modal-open");
     document.body.className = clases.join(" ");
     $("capaVac").value = c.vac;
     document.querySelectorAll("[data-capa]").forEach((cb) => (cb.checked = !!c[cb.dataset.capa]));
     renderCabecera();
+    renderCompartido();
     renderBolsas();
     renderBannersPortal();
     renderAvisos();
@@ -1209,7 +1497,8 @@
   function renderAvisos() {
     const av = ST.motor.avisos(UI.anioBolsas, ST.datos, todayStr()).concat(avisosOficiales());
     $("alertasCard").classList.toggle("hidden", av.length === 0);
-    $("alertas").innerHTML = av.map((a) => '<li class="' + a.nivel + '">' + esc(a.texto) + "</li>").join("");
+    const conPortal = !(persona(yo()) && persona(yo()).portal === false);
+    $("alertas").innerHTML = av.map((a) => '<li class="' + a.nivel + '">' + esc(conPortal ? a.texto : a.texto.replace(" en el portal de RR. HH.", ".")) + "</li>").join("");
   }
 
   function renderHerramientas() {
@@ -1242,6 +1531,21 @@
     const filtro = UI.capas.vac;
     const visibleVac = (v) => filtro === "todas" || (filtro === "pedidas" && v.estado !== "plan") || (filtro === "previstas" && v.estado === "plan");
     const Dcub = filtro === "ninguna" ? Object.assign({}, D, { vacaciones: {} }) : D;
+    // Capas de las otras personas: sus vacaciones (barra) y sus días sin niños (esquina)
+    const capasOtros = otrosVisibles().map((id) => ({ id, d: datosOtro(id), color: colorDe(id), nombre: nombreDe(id),
+      vac: puedoVer(id, "vacaciones") && capaOtro(id, "vac"), ninos: puedoVer(id, "ninos") && capaOtro(id, "ninos") })).filter((o) => o.d && (o.vac || o.ninos));
+    const marcasOtros = (s) => {
+      let h = "", n = 0;
+      for (const o of capasOtros) {
+        const v = o.vac && o.d.vacaciones[s];
+        if (v) h += '<i class="ov e-' + v.estado + '" style="--oc:' + o.color + ";bottom:" + (2 + n++ * 5) + 'px" aria-hidden="true"></i>';
+        if (o.ninos) {
+          const e = ST.motor.estadoDia(s, o.d.custodia);
+          if (e.sin === true) h += '<i class="oc" style="--oc:' + o.color + '" aria-hidden="true"></i>';
+        }
+      }
+      return h;
+    };
     let html = "";
     for (const m of meses) {
       const primero = UI.anio + "-" + String(m + 1).padStart(2, "0") + "-01";
@@ -1303,7 +1607,7 @@
           if (s === UI.sel) cls.push("sel");
           if (s === UI.rangoInicio) cls.push("range-start");
           const etiqueta = fechaLarga(s) + (fest[s] ? ", festivo: " + fest[s].nombre : "") + (v ? ", vacaciones " + BOLSAS[v.bolsa] + " " + ESTADOS[v.estado] : "");
-          html += '<button class="' + cls.join(" ") + '" type="button" data-d="' + s + '" aria-label="' + esc(etiqueta) + '"><span class="n">' + parse(s).getUTCDate() + "</span>" + (v && v.bolsa === "navidad" ? '<i class="star" aria-hidden="true">★</i>' : "") + "</button>";
+          html += '<button class="' + cls.join(" ") + '" type="button" data-d="' + s + '" aria-label="' + esc(etiqueta) + '"><span class="n">' + parse(s).getUTCDate() + "</span>" + (v && v.bolsa === "navidad" ? '<i class="star" aria-hidden="true">★</i>' : "") + (capasOtros.length ? marcasOtros(s) : "") + "</button>";
         }
         html += "</div>";
       }
@@ -1349,7 +1653,28 @@
         ? ' <button type="button" class="pin on" id="pinBtn" title="Soltar (Esc o clic otra vez en el día)">Fijado ✕</button>'
         : ' <span class="pin">Clic en el día para fijarlo</span>')
       : "";
-    el.innerHTML = "<b>" + cap(fechaLarga(s)) + "</b>" + pin + "<div class='tags'>" + tags.join(" ") + "</div>";
+    // Línea de las otras personas (siempre presente si las hay, para que el recuadro no cambie de alto)
+    const otros = otrosVisibles().filter((id) => datosOtro(id));
+    let lineaOtros = "";
+    if (otros.length) {
+      const t2 = [];
+      for (const id of otros) {
+        const od = datosOtro(id), col = colorDe(id), nom = esc(nombreDe(id));
+        if (puedoVer(id, "vacaciones") && capaOtro(id, "vac") && od.vacaciones[s]) {
+          const ov = od.vacaciones[s];
+          t2.push('<span class="tag ot" style="--oc:' + col + '">' + nom + ": vacaciones (" + ESTADOS[ov.estado].toLowerCase() + ")</span>" +
+            '<button type="button" class="tag ot-btn" data-copiar-vac="' + esc(id) + '" data-d="' + s + '" style="--oc:' + col + '">Copiar su periodo</button>');
+        }
+        if (puedoVer(id, "ninos") && capaOtro(id, "ninos")) {
+          const oe = M.estadoDia(s, od.custodia);
+          if (oe.sin !== null) t2.push('<span class="tag ot" style="--oc:' + col + '">' + nom + (oe.sin ? ": sin niños" : ": con niños") + "</span>");
+        }
+      }
+      lineaOtros = "<div class='tags otros'>" + (t2.length ? t2.join(" ") : '<span class="tag-vacia">' + otros.map((id) => esc(nombreDe(id))).join(", ") + ": nada este día</span>") + "</div>";
+    }
+    el.classList.toggle("con-otros", !!otros.length);
+    el.innerHTML = "<b>" + cap(fechaLarga(s)) + "</b>" + pin + "<div class='tags'>" + tags.join(" ") + "</div>" + lineaOtros;
+    el.querySelectorAll("[data-copiar-vac]").forEach((b) => (b.onclick = () => copiarPeriodoDe(b.dataset.copiarVac, b.dataset.d)));
     const pb = $("pinBtn");
     if (pb) pb.onclick = () => { UI.fijado = false; render(); };
     if (v) {
@@ -1952,6 +2277,8 @@
   }
 
   function renderAjustes() {
+    renderUsuarios();
+    renderSigue();
     const a = ST.ajustes;
     if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#view-ajustes")) {
       // No pisar lo que se está escribiendo
@@ -2132,6 +2459,322 @@
     }
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.add("hidden"), Math.min(9000, 3000 + msg.length * 35));
+  }
+
+
+  /* ------------------------------------------------------------------------
+     8b. Varias personas: interfaz (capas, copiar, seguir calendario, gestión)
+     ------------------------------------------------------------------------ */
+  function renderCompartido() {
+    const p = persona(yo());
+    const otros = otrosVisibles();
+    const varios = !!(ST.usuarios && Object.keys(ST.usuarios.personas || {}).length > 1);
+    document.querySelector(".brand-title").textContent = "Vacaciones" + (varios && p && p.nombre ? " · " + p.nombre : "");
+    document.querySelectorAll(".tab-link").forEach((a) => a.classList.toggle("hidden", !soyAdmin()));
+    document.body.classList.toggle("sin-portal", !!(p && p.portal === false));
+    $("copiarDeBtn").classList.toggle("hidden", !otros.some((id) => datosOtro(id)));
+    // Capas de las demás personas en la leyenda
+    let box = $("capasOtros");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "capasOtros";
+      box.className = "capas-otros";
+      $("capas").appendChild(box);
+      box.addEventListener("change", (e) => {
+        const cb = e.target.closest("[data-otro]");
+        if (!cb) return;
+        const id = cb.dataset.otro, que = cb.dataset.que;
+        UI.capas.otros = UI.capas.otros || {};
+        UI.capas.otros[id] = Object.assign({ vac: true, ninos: true }, UI.capas.otros[id] || {}, { [que]: cb.checked });
+        guardarLS(LS.ui, { estadoDefecto: UI.estadoDefecto, capas: UI.capas });
+        render();
+      });
+    }
+    box.innerHTML = otros.map((id) => {
+      const col = colorDe(id), nom = esc(nombreDe(id));
+      return (puedoVer(id, "vacaciones") ? '<label class="check"><input type="checkbox" data-otro="' + esc(id) + '" data-que="vac"' + (capaOtro(id, "vac") ? " checked" : "") + '> <i class="lg-ov" style="--oc:' + col + '"></i>Vacaciones de ' + nom + "</label>" : "") +
+        (puedoVer(id, "ninos") ? '<label class="check"><input type="checkbox" data-otro="' + esc(id) + '" data-que="ninos"' + (capaOtro(id, "ninos") ? " checked" : "") + '> <i class="lg-oc" style="--oc:' + col + '"></i>' + nom + ": sin niños (esquina)</label>" : "");
+    }).join("");
+    // Acceso desactivado por quien gestiona
+    let aviso = $("bloqueoAviso");
+    if (ESTADO_COMPARTIR.bloqueado) {
+      if (!aviso) {
+        aviso = document.createElement("div");
+        aviso.id = "bloqueoAviso";
+        aviso.className = "bloqueo";
+        aviso.innerHTML = "<div><b>Tu acceso está desactivado.</b><p>Pide a quien gestiona la app que te vuelva a dar de alta.</p></div>";
+        document.body.appendChild(aviso);
+      }
+    } else if (aviso) aviso.remove();
+    if (sessionStorage.getItem("vac.bienvenida") && ST.usuarios && p) {
+      sessionStorage.removeItem("vac.bienvenida");
+      toast("Hola, " + p.nombre + ". Este dispositivo ya está conectado con tus datos.");
+    }
+  }
+
+  /* --- Copiar de otra persona --- */
+  function periodoQueContiene(id, d) {
+    const od = datosOtro(id);
+    if (!od || !od.vacaciones[d]) return null;
+    const anio = ST.motor.anioImputacion(d, od.vacaciones[d], od.config);
+    return ST.motor.periodos(anio, od).find((g) => g.fechas.includes(d)) || null;
+  }
+  function copiarPeriodoDe(id, d) {
+    const g = periodoQueContiene(id, d);
+    if (!g) return;
+    cerrarCopiar();
+    abrirFormulario({ desde: g.inicio, hasta: g.fin, estado: "plan", bolsa: "auto" });
+    toast("Fechas copiadas de " + nombreDe(id) + ". Revisa la bolsa y el estado y pulsa Guardar.");
+  }
+  const COPIA = { id: null, pestana: "vac" };
+  function abrirCopiar(id) {
+    const otros = otrosVisibles().filter((x) => datosOtro(x));
+    if (!otros.length) return;
+    COPIA.id = id && otros.includes(id) ? id : COPIA.id && otros.includes(COPIA.id) ? COPIA.id : otros[0];
+    $("copiarModal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    pintarCopiar();
+  }
+  function cerrarCopiar() {
+    $("copiarModal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+  }
+  function pintarCopiar() {
+    const otros = otrosVisibles().filter((x) => datosOtro(x));
+    const id = COPIA.id, od = datosOtro(id), nom = esc(nombreDe(id));
+    const hoy = todayStr();
+    let h = "";
+    if (otros.length > 1) h += '<label class="field">Copiar de<select id="copiarQuien">' + otros.map((x) => '<option value="' + esc(x) + '"' + (x === id ? " selected" : "") + ">" + esc(nombreDe(x)) + "</option>").join("") + "</select></label>";
+    const pv = puedoVer(id, "vacaciones"), pn = puedoVer(id, "ninos");
+    if (COPIA.pestana === "vac" && !pv) COPIA.pestana = "ninos";
+    if (COPIA.pestana === "ninos" && !pn) COPIA.pestana = "vac";
+    h += '<div class="seg copiar-seg">' + (pv ? '<button type="button" data-pest="vac" aria-pressed="' + (COPIA.pestana === "vac") + '">Sus vacaciones</button>' : "") +
+      (pn ? '<button type="button" data-pest="ninos" aria-pressed="' + (COPIA.pestana === "ninos") + '">Sus niños</button>' : "") + "</div>";
+    if (COPIA.pestana === "vac") {
+      const anios = [yearOf(hoy) - 1, yearOf(hoy), yearOf(hoy) + 1];
+      const lista = [].concat(...anios.map((a) => ST.motor.periodos(a, od))).filter((g) => g.fin >= addDays(hoy, -31)).sort((a, b) => (a.inicio < b.inicio ? -1 : 1));
+      h += '<p class="hint">Elige un periodo: se abre el formulario con esas fechas para que lo guardes como tuyo, con tu bolsa y tu estado.</p>';
+      h += lista.length ? '<ul class="copiar-lista">' + lista.map((g) => {
+        const mio = g.fechas.filter((x) => ST.datos.vacaciones[x]).length;
+        return "<li><div><b>" + esc(rangoTexto(g.inicio, g.fin)) + "</b><small>" + plural(g.laborables, "día laborable", "días laborables") + " · " + ESTADOS[g.estado] + (mio ? " · ya tienes " + mio + " de esos días" : "") + '</small></div><button type="button" class="ghost-btn dark small" data-copiar-periodo="' + g.inicio + '">Copiar</button></li>';
+      }).join("") + "</ul>" : '<p class="hint">' + nom + " no tiene vacaciones desde el mes pasado.</p>";
+    } else {
+      const d0 = $("cpDesde") ? $("cpDesde").value : hoy;
+      const d1 = $("cpHasta") ? $("cpHasta").value : addDays(hoy, 90);
+      h += '<p class="hint">Copia sus días con y sin niños entre dos fechas. Solo se cambian los días que tienes distintos; luego puedes retocarlos a mano.</p>' +
+        '<div class="row-inputs"><label class="field">Desde<input id="cpDesde" type="date" value="' + d0 + '"></label><label class="field">Hasta<input id="cpHasta" type="date" value="' + d1 + '"></label></div>' +
+        '<div id="cpResumen" class="hint"></div><div class="row-btns"><button id="cpAplicar" class="primary-btn" type="button">Copiar sus días</button></div>' +
+        '<p class="hint">Si tu calendario va siempre igual que el de ' + nom + ', mejor actívalo en Ajustes → Niños → «Seguir su calendario»: se actualiza solo.</p>';
+    }
+    $("copiarTitulo").textContent = "Copiar de " + nombreDe(id);
+    $("copiarCuerpo").innerHTML = h;
+    if ($("copiarQuien")) $("copiarQuien").onchange = (e) => { COPIA.id = e.target.value; pintarCopiar(); };
+    $("copiarCuerpo").querySelectorAll("[data-pest]").forEach((b) => (b.onclick = () => { COPIA.pestana = b.dataset.pest; pintarCopiar(); }));
+    $("copiarCuerpo").querySelectorAll("[data-copiar-periodo]").forEach((b) => (b.onclick = () => copiarPeriodoDe(id, b.dataset.copiarPeriodo)));
+    if (COPIA.pestana === "ninos") {
+      const calc = () => {
+        const a = $("cpDesde").value, b = $("cpHasta").value;
+        const ops = opsCopiarNinos(id, a, b);
+        $("cpResumen").textContent = !a || !b || a > b ? "Elige un rango válido." : ops.length ? "Cambiaría " + plural(ops.length, "día", "días") + " de tu calendario." : "Ya tienes esos días igual que " + nombreDe(id) + ".";
+        $("cpAplicar").disabled = !ops.length;
+        return ops;
+      };
+      $("cpDesde").onchange = calc;
+      $("cpHasta").onchange = calc;
+      calc();
+      $("cpAplicar").onclick = () => {
+        const ops = calc();
+        if (!ops.length) return;
+        cambiar(ops, "copia niños de " + nombreDe(id) + " " + $("cpDesde").value + " a " + $("cpHasta").value);
+        toast("Copiados " + plural(ops.length, "día", "días") + " de niños de " + nombreDe(id) + ". Se puede deshacer con ↶.");
+        cerrarCopiar();
+      };
+    }
+  }
+  function opsCopiarNinos(id, a, b) {
+    const od = datosOtro(id);
+    if (!od || !a || !b || a > b || diffDays(a, b) > 800) return [];
+    const ops = [];
+    for (let d = a; d <= b; d = addDays(d, 1)) {
+      const suyo = ST.motor.estadoDia(d, od.custodia).sin;
+      if (suyo === null) continue;
+      if (ST.motor.estadoDia(d, ST.datos.custodia).sin !== suyo) ops.push({ k: "set", p: ["custodia", "dias", d], v: suyo });
+    }
+    return ops;
+  }
+
+  /* --- Seguir el calendario de niños de otra persona (Ajustes → Niños) --- */
+  function renderSigue() {
+    const box = $("sigueBox");
+    const cand = otrosVisibles().filter((id) => puedoVer(id, "ninos") && datosOtro(id));
+    box.classList.toggle("hidden", !cand.length && !ST.datos.custodia.sigue);
+    if (!cand.length && !ST.datos.custodia.sigue) return;
+    const sig = ST.datos.custodia.sigue;
+    box.innerHTML = '<label class="field">Seguir el calendario de niños de otra persona<select id="sigueSel"><option value="">No: uso mis propias reglas</option>' +
+      cand.map((id) => '<option value="' + esc(id) + '"' + (sig === id ? " selected" : "") + ">Sí, el de " + esc(nombreDe(id)) + "</option>").join("") + "</select></label>" +
+      '<p class="hint">' + (sig ? "Tus días con y sin niños son los de " + esc(nombreDe(sig)) + " y cambian solos cuando cambian los suyos. Lo que marques a mano en un día o una semana tiene prioridad. Tus reglas de abajo quedan guardadas, pero no se usan."
+        : "Si lo activas, tus días con y sin niños serán los de esa persona y se actualizarán solos. Lo que cambies a mano seguirá mandando.") + "</p>";
+    $("sigueSel").onchange = (e) => {
+      const v = e.target.value;
+      cambiar([{ k: "set", p: ["custodia", "sigue"], v }], v ? "sigue el calendario de niños de " + nombreDe(v) : "deja de seguir otro calendario de niños");
+      toast(v ? "Ahora tu calendario de niños sigue el de " + nombreDe(v) + "." : "Vuelves a usar tus propias reglas de niños.");
+    };
+  }
+
+  /* --- Panel de gestión (solo quien administra) --- */
+  const GEST = { enlaces: {} };
+  function enlaceAlta(id, token) {
+    const per = persona(id);
+    const j = JSON.stringify({ u: id, o: ST.ajustes.owner, r: ST.ajustes.repo, p: per.archivo, t: token });
+    const b = btoa(unescape(encodeURIComponent(j))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return location.origin + location.pathname.replace(/index\.html$/, "") + "#alta=" + b;
+  }
+  function enlaceLector(l) {
+    return location.origin + location.pathname.replace(/index\.html$/, "") + "ver/#" + l.id + "." + l.clave;
+  }
+  function slug(t) {
+    return String(t).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 20) || "persona";
+  }
+  function botonesEnlace(url, texto) {
+    return '<div class="enlace-box"><input type="text" readonly value="' + esc(url) + '"><button type="button" class="ghost-btn dark small" data-copiar-enlace="' + esc(url) + '">Copiar</button>' +
+      '<a class="ghost-btn dark small" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(texto + "\n" + url) + '">WhatsApp</a></div>';
+  }
+  function renderUsuarios() {
+    const card = $("usuariosCard");
+    card.classList.toggle("hidden", !soyAdmin() || !conectado());
+    if (!soyAdmin() || !conectado()) return;
+    const U = ST.usuarios;
+    const P = $("usuariosPanel");
+    if (!ESTADO_COMPARTIR.cargado && !U) {
+      P.innerHTML = '<p class="hint">Cargando…</p>';
+      return;
+    }
+    if (!U) {
+      P.innerHTML = '<p class="hint">Ahora mismo eres la única persona. Activa la gestión para dar acceso a otras personas (con sus propias vacaciones) y a lectores que solo ven el calendario de niños.</p>' +
+        '<label class="field">Tu nombre<input id="uMiNombre" type="text" placeholder="Por ejemplo, Víctor"></label>' +
+        '<button id="uActivar" class="primary-btn" type="button">Activar la gestión de usuarios</button>';
+      $("uActivar").onclick = async () => {
+        const u = usuariosIniciales();
+        u.personas.principal.nombre = $("uMiNombre").value.trim() || "Yo";
+        ST.usuarios = u;
+        ST.ajustes.usuario = "principal";
+        guardarLS(LS.ajustes, ST.ajustes);
+        if (await guardarUsuarios("activa la gestión de usuarios")) render();
+      };
+      return;
+    }
+    const ids = Object.keys(U.personas);
+    let h = '<h3 class="sub-title">Personas con acceso</h3><p class="hint">Cada una tiene sus propias vacaciones y su calendario de niños. Tú ves todo; a las demás les eliges qué ven de los otros. Niñeras es solo tuya.</p>';
+    for (const id of ids) {
+      const per = U.personas[id];
+      const esYo = id === yo();
+      h += '<div class="u-persona' + (per.activo === false ? " baja" : "") + '" data-id="' + esc(id) + '">' +
+        '<div class="u-cab"><b>' + esc(per.nombre) + "</b><small>" + (per.admin ? "Gestiona" : per.activo === false ? "De baja" : "Activa") + " · archivo " + esc(per.archivo) + "</small></div>" +
+        '<div class="row-inputs"><label class="field">Nombre<input type="text" data-campo="nombre" value="' + esc(per.nombre) + '"></label>' +
+        '<label class="field">Nombre de la otra casa (lo ven sus lectores)<input type="text" data-campo="otraCasa" value="' + esc(per.otraCasa || "") + '" placeholder="Por ejemplo, el de su ex"></label></div>';
+      if (!esYo && !per.admin) {
+        const ve = per.ve || {};
+        h += '<div class="u-ve"><span>Ve de los demás:</span>' + ids.filter((x) => x !== id).map((x) =>
+          '<label class="check"><input type="checkbox" data-ve="vacaciones" data-de="' + esc(x) + '"' + ((ve.vacaciones || []).includes(x) ? " checked" : "") + "> Vacaciones de " + esc(U.personas[x].nombre) + "</label>" +
+          '<label class="check"><input type="checkbox" data-ve="ninos" data-de="' + esc(x) + '"' + ((ve.ninos || []).includes(x) ? " checked" : "") + "> Niños de " + esc(U.personas[x].nombre) + "</label>").join("") + "</div>" +
+          '<label class="check"><input type="checkbox" data-campo-check="portal"' + (per.portal ? " checked" : "") + "> Mostrarle la guía del portal de RR. HH. (es la de tu empresa)</label>" +
+          '<details class="u-alta"><summary>Enlace de alta para su móvil u ordenador</summary>' +
+          '<ol class="hint"><li>En GitHub: Settings → Developer settings → Fine-grained tokens → Generate new token.</li><li>Nombre «Vacaciones ' + esc(per.nombre) + '», caducidad 366 días, «Only select repositories»: <b>' + esc(ST.ajustes.repo) + "</b> (y <b>" + esc(ST.ajustes.publico || "vacaciones") + "</b> si quieres que su app actualice los enlaces de sus lectores).</li><li>Permissions → Repository → Contents: <b>Read and write</b>. Generar y pegarlo aquí.</li></ol>" +
+          '<label class="field">Token de ' + esc(per.nombre) + '<input type="password" data-token autocomplete="off" placeholder="github_pat_…"></label>' +
+          '<button type="button" class="primary-btn small" data-crear-alta>Crear enlace</button>' +
+          (GEST.enlaces[id] ? botonesEnlace(GEST.enlaces[id], "Tu acceso a la app de vacaciones (ábrelo en el móvil y añádelo a la pantalla de inicio):") + '<p class="hint">El enlace lleva su token: mándaselo solo a ' + esc(per.nombre) + ". No se guarda en ningún sitio.</p>" : "") +
+          "</details>" +
+          '<div class="row-btns"><button type="button" class="ghost-btn dark small' + (per.activo === false ? "" : " danger") + '" data-baja>' + (per.activo === false ? "Volver a dar de alta" : "Dar de baja") + "</button></div>" +
+          (per.activo === false ? '<p class="hint">Para cortar el acceso del todo, borra también su token en GitHub (Settings → Developer settings → Fine-grained tokens).</p>' : "");
+      }
+      h += "</div>";
+    }
+    h += '<details class="u-nueva"><summary>＋ Añadir persona</summary><label class="field">Nombre<input id="uNuevaNombre" type="text"></label><button id="uNueva" type="button" class="primary-btn small">Añadir</button></details>';
+
+    h += '<h3 class="sub-title">Lectores: solo ven el calendario de niños</h3><p class="hint">Reciben un enlace propio. Ven los días con y sin niños de una casa, con festivos y cole. Nada de vacaciones, notas ni importes.</p>';
+    const lec = U.lectores || [];
+    h += lec.length ? "" : '<p class="hint">Aún no hay lectores.</p>';
+    for (const l of lec) {
+      h += '<div class="u-lector" data-lector="' + esc(l.id) + '"><div class="u-cab"><b>' + esc(l.nombre) + "</b><small>Ve los niños de " + esc(nombreDe(l.casa)) + "</small></div>" +
+        botonesEnlace(enlaceLector(l), "Calendario de los niños:") +
+        '<div class="row-btns"><button type="button" class="ghost-btn dark small" data-nueva-clave>Cambiar enlace</button><button type="button" class="ghost-btn dark small danger" data-quitar-lector>Quitar</button></div></div>';
+    }
+    h += '<details class="u-nueva"><summary>＋ Añadir lector</summary><div class="row-inputs"><label class="field">Nombre<input id="uLecNombre" type="text"></label>' +
+      '<label class="field">Ve los niños de<select id="uLecCasa">' + ids.map((x) => '<option value="' + esc(x) + '">' + esc(U.personas[x].nombre) + "</option>").join("") + "</select></label></div>" +
+      '<button id="uLecNuevo" type="button" class="primary-btn small">Añadir y crear enlace</button></details>';
+    if (ESTADO_COMPARTIR.publicacion) h += '<p class="hint">' + esc(ESTADO_COMPARTIR.publicacion) + "</p>";
+    P.innerHTML = h;
+    enlazarUsuarios();
+  }
+  function enlazarUsuarios() {
+    const P = $("usuariosPanel"), U = ST.usuarios;
+    P.querySelectorAll("[data-copiar-enlace]").forEach((b) => (b.onclick = async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copiarEnlace); toast("Enlace copiado."); } catch (e) { b.previousElementSibling.select(); toast("Selecciona el enlace y cópialo."); }
+    }));
+    P.querySelectorAll(".u-persona").forEach((box) => {
+      const id = box.dataset.id, per = U.personas[id];
+      box.querySelectorAll("[data-campo]").forEach((inp) => (inp.onchange = () => {
+        per[inp.dataset.campo] = inp.value.trim();
+        guardarUsuarios("datos de " + per.nombre).then(() => { programarVistas(); render(); });
+      }));
+      box.querySelectorAll("[data-campo-check]").forEach((inp) => (inp.onchange = () => { per[inp.dataset.campoCheck] = inp.checked; guardarUsuarios("permisos de " + per.nombre); }));
+      box.querySelectorAll("[data-ve]").forEach((inp) => (inp.onchange = () => {
+        per.ve = per.ve || {};
+        const l = new Set(per.ve[inp.dataset.ve] || []);
+        if (inp.checked) l.add(inp.dataset.de); else l.delete(inp.dataset.de);
+        per.ve[inp.dataset.ve] = Array.from(l);
+        guardarUsuarios("permisos de " + per.nombre);
+      }));
+      const ca = box.querySelector("[data-crear-alta]");
+      if (ca) ca.onclick = () => {
+        const t = box.querySelector("[data-token]").value.trim();
+        if (!/^(github_pat_|ghp_)/.test(t)) { toast("Pega el token que empieza por github_pat_.", "warn"); return; }
+        GEST.enlaces[id] = enlaceAlta(id, t);
+        renderUsuarios();
+        const det = $("usuariosPanel").querySelector('.u-persona[data-id="' + id + '"] details.u-alta');
+        if (det) det.open = true;
+      };
+      const bj = box.querySelector("[data-baja]");
+      if (bj) bj.onclick = () => {
+        const baja = per.activo !== false;
+        if (baja && !confirm("¿Dar de baja a " + per.nombre + "? Dejará de poder usar la app. Sus datos se conservan.")) return;
+        per.activo = !baja;
+        guardarUsuarios((baja ? "da de baja a " : "da de alta a ") + per.nombre).then(() => renderUsuarios());
+      };
+    });
+    const nv = $("uNueva");
+    if (nv) nv.onclick = () => {
+      const nombre = $("uNuevaNombre").value.trim();
+      if (!nombre) return;
+      let id = slug(nombre), i = 2;
+      while (U.personas[id]) id = slug(nombre) + i++;
+      U.personas[id] = { nombre, archivo: "datos-" + id + ".json", activo: true, otraCasa: "", portal: false, ve: { vacaciones: [yo()], ninos: [yo()] } };
+      guardarUsuarios("añade a " + nombre).then(() => { cargarCompartido(); });
+    };
+    P.querySelectorAll(".u-lector").forEach((box) => {
+      const l = (U.lectores || []).find((x) => x.id === box.dataset.lector);
+      box.querySelector("[data-quitar-lector]").onclick = async () => {
+        if (!confirm("¿Quitar a " + l.nombre + "? Su enlace dejará de funcionar.")) return;
+        U.lectores = U.lectores.filter((x) => x !== l);
+        if (await guardarUsuarios("quita al lector " + l.nombre)) {
+          try { await ghBorrar(ST.ajustes.publico || "vacaciones", "vistas/" + l.id + ".json", "Vista retirada"); } catch (e) { toast("No he podido borrar su archivo publicado (" + e.message + "): su enlace dejará de actualizarse.", "warn"); }
+          renderUsuarios();
+        }
+      };
+      box.querySelector("[data-nueva-clave]").onclick = async () => {
+        if (!confirm("¿Crear un enlace nuevo para " + l.nombre + "? El anterior dejará de funcionar y tendrás que mandarle el nuevo.")) return;
+        l.clave = nuevaClave();
+        if (await guardarUsuarios("cambia el enlace de " + l.nombre)) { renderUsuarios(); publicarVistas(); }
+      };
+    });
+    const ln = $("uLecNuevo");
+    if (ln) ln.onclick = async () => {
+      const nombre = $("uLecNombre").value.trim();
+      if (!nombre) return;
+      U.lectores = U.lectores || [];
+      U.lectores.push({ id: nuevoId(), nombre, casa: $("uLecCasa").value, clave: nuevaClave(), activo: true });
+      if (await guardarUsuarios("añade al lector " + nombre)) { renderUsuarios(); publicarVistas(); }
+    };
   }
 
   /* ------------------------------------------------------------------------
@@ -2386,7 +3029,11 @@
       }
       render();
     });
-    $("pullBtn").addEventListener("click", () => (ST.ops.length ? subir() : descargar()));
+    $("copiarDeBtn").addEventListener("click", () => abrirCopiar());
+    $("copiarCerrar").addEventListener("click", cerrarCopiar);
+    $("copiarModal").addEventListener("click", (e) => { if (e.target === $("copiarModal")) cerrarCopiar(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("copiarModal").classList.contains("hidden")) cerrarCopiar(); });
+    $("pullBtn").addEventListener("click", () => (ST.ops.length ? subir() : descargar()).then(() => cargarCompartido()));
     $("forgetTokenBtn").addEventListener("click", () => {
       ST.ajustes.token = "";
       guardarLS(LS.ajustes, ST.ajustes);
@@ -2525,6 +3172,15 @@
       setSync("busy", "Conectando…");
       descargar().then((ok) => {
         if (ok && ST.ops.length) subir();
+        cargarCompartido();
+      });
+      // Al volver a la app, se refrescan los datos de las demás personas
+      let ultimaCarga = Date.now();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && Date.now() - ultimaCarga > 60000) {
+          ultimaCarga = Date.now();
+          descargar().then(() => cargarCompartido());
+        }
       });
     } else {
       setSync("local", ST.ops.length ? "Solo en este dispositivo" : "Sin conectar");

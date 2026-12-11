@@ -143,6 +143,7 @@
         <div class="row-btns">
           <button id="addBtn2" class="primary-btn" type="button">＋ Añadir vacaciones</button>
           <button id="exportIcsBtn" class="ghost-btn dark" type="button">Exportar a calendario (.ics)</button>
+          <button id="copiarDeBtn" class="ghost-btn dark hidden" type="button">Copiar de otra persona…</button>
         </div>
       </div>
       <div class="portal-banner-slot" data-slot="periodos"></div>
@@ -189,9 +190,15 @@
           <p id="connInfo" class="hint"></p>
         </section>
 
+        <section class="card usuarios-card hidden" id="usuariosCard">
+          <h2 class="card-title">Usuarios y compartir</h2>
+          <div id="usuariosPanel"></div>
+        </section>
+
         <section class="card custodia-card">
           <h2 class="card-title">Niños (días en amarillo = sin niños)</h2>
           <p class="hint">Lo más rápido: toca un día en el calendario y pulsa «Niños…». Aquí defines las reglas generales.</p>
+          <div id="sigueBox" class="sigue-box hidden"></div>
 
           <h3 class="sub-title">1. Alternancia estándar</h3>
           <div class="row-inputs">
@@ -344,6 +351,16 @@
       <span class="spacer"></span>
       <button class="ghost-btn dark" type="button" data-cerrar-portal>Cerrar</button>
     </div>
+  </div>
+</div>
+
+<div id="copiarModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="copiarTitulo">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="copiarTitulo">Copiar de otra persona</h2>
+      <button id="copiarCerrar" class="modal-x" type="button" aria-label="Cerrar">×</button>
+    </div>
+    <div class="modal-body" id="copiarCuerpo"></div>
   </div>
 </div>
 
