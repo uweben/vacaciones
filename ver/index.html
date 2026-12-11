@@ -11,7 +11,7 @@
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
-:root{--ink:#16213a;--muted:#6b7490;--line:#e3e6ef;--bg:#f6f7fb;--card:#fff;--free:#fff1a8;--free-b:#ecd25c;--hol:#c4403a;--hol-soft:#fde8e6;--sch:#2b7fb8;--acc:#2f5bd3}
+:root{--ext:#0d9488;--ink:#16213a;--muted:#6b7490;--line:#e3e6ef;--bg:#f6f7fb;--card:#fff;--free:#fff1a8;--free-b:#ecd25c;--hol:#c4403a;--hol-soft:#fde8e6;--sch:#2b7fb8;--acc:#2f5bd3}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:560px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom))}
@@ -41,6 +41,24 @@ h1{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 10px}
 .sw{width:18px;height:18px;border-radius:5px;border:1px solid var(--line);background:#fff}
 .sw.sin{background:var(--free);border-color:var(--free-b)}
 .pie{margin-top:14px;font-size:12px;color:var(--muted);text-align:center}
+.d.sel{box-shadow:inset 0 0 0 3px var(--ext)}
+.d.prop{background:repeating-linear-gradient(135deg,#ccfbf1 0 6px,#fff 6px 12px);border-color:var(--ext)}
+.d.acep{background:#ccfbf1;border-color:var(--ext)}
+.d.acep i.v,.d.prop i.v{color:#0f766e}
+.cal.elegir .d:not(.vacio){cursor:pointer}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:15px 16px;font:inherit;font-size:17px;font-weight:700;cursor:pointer;margin-top:14px}
+.btn.pri{background:var(--ext);color:#fff}
+.btn.sec{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.5}
+.aviso{background:#ecfdf5;border:1px solid #99f6e4;color:#0f766e;border-radius:12px;padding:12px 14px;margin-top:12px;font-weight:600}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.panel h2{font-size:16px;margin:0 0 8px}
+.panel textarea{width:100%;font:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:6px}
+.props{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
+.props li{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.chip{font-size:12px;font-weight:700;border-radius:99px;padding:3px 9px;white-space:nowrap}
+.chip.pendiente{background:#fef3c7;color:#92400e}.chip.aceptada{background:#ccfbf1;color:#0f766e}.chip.rechazada{background:#fee2e2;color:#991b1b}
+.retirar{border:0;background:none;color:var(--hol);font:inherit;font-size:13px;cursor:pointer;padding:0;margin-left:6px}
 .msg{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;text-align:center}
 .msg b{display:block;font-size:17px;margin-bottom:6px}
 </style>
@@ -60,10 +78,14 @@ h1{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 10px}
   const key = (y, m, d) => y + "-" + pad(m + 1) + "-" + pad(d);
   const hoy = (() => { const t = new Date(); return key(t.getFullYear(), t.getMonth(), t.getDate()); })();
   const dias = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
+  const fechaTxt = (k) => (+k.slice(8, 10)) + " de " + MESES[+k.slice(5, 7) - 1];
+  const rangoTxt = (a, b) => a === b ? "el " + fechaTxt(a) : (a.slice(0, 7) === b.slice(0, 7) ? "del " + (+a.slice(8, 10)) + " al " + fechaTxt(b) : "del " + fechaTxt(a) + " al " + fechaTxt(b)) + (a.slice(0, 4) !== hoy.slice(0, 4) || b.slice(0, 4) !== hoy.slice(0, 4) ? " de " + b.slice(0, 4) : "");
   function deB64url(s) {
     const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
     return Uint8Array.from(b, (c) => c.charCodeAt(0));
   }
+  function b64e(str) { const by = new TextEncoder().encode(str); let bin = ""; for (const x of by) bin += String.fromCharCode(x); return btoa(bin); }
+  function b64d(b64) { const bin = atob(b64.replace(/\s/g, "")); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); }
   function mensaje(t, d) { $("app").innerHTML = '<div class="msg"><b>' + esc(t) + "</b>" + esc(d || "") + "</div>"; }
 
   // El enlace trae «id.clave» tras la almohadilla; se recuerda en este dispositivo para cuando se abra instalada
@@ -96,8 +118,37 @@ h1{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 10px}
     return JSON.parse(new TextDecoder().decode(pt));
   }
 
+  /* --- Propuestas: un archivo por lector en el repositorio privado de propuestas --- */
+  let P = { sha: null, lista: [] }, puedeProponer = false;
+  const urlP = () => "https://api.github.com/repos/" + V.prop.o + "/" + V.prop.r + "/contents/propuestas/" + V.prop.id + ".json";
+  const cab = () => ({ Authorization: "Bearer " + V.prop.t, Accept: "application/vnd.github+json" });
+  async function leerPropuestas() {
+    try {
+      const r = await fetch(urlP(), { headers: cab(), cache: "no-store" });
+      if (r.status === 404) { P = { sha: null, lista: [] }; puedeProponer = true; return; }
+      if (!r.ok) { puedeProponer = false; return; }
+      const j = await r.json();
+      P = { sha: j.sha, lista: (JSON.parse(b64d(j.content || "")).lista || []) };
+      puedeProponer = true;
+    } catch (e) { puedeProponer = false; }
+  }
+  async function guardarPropuestas(cambio) {
+    for (let i = 0; i < 3; i++) {
+      await leerPropuestas();
+      const lista = cambio(P.lista.slice());
+      const body = { message: "Propuesta de " + (V.lector || "lector"), content: b64e(JSON.stringify({ lista }, null, 2) + "\n") };
+      if (P.sha) body.sha = P.sha;
+      const r = await fetch(urlP(), { method: "PUT", headers: Object.assign({ "Content-Type": "application/json" }, cab()), body: JSON.stringify(body) });
+      if (r.ok) { P = { sha: (await r.json()).content.sha, lista }; return true; }
+      if (r.status !== 409 && r.status !== 422) return false;
+    }
+    return false;
+  }
+
   let V = null, OF = { festivos: {}, escolar: [] };
   const vista = { y: +hoy.slice(0, 4), m: +hoy.slice(5, 7) - 1 };
+  const EL = { activo: false, a: null, b: null, enviando: false, ok: "" };
+  const nn = () => V.ninos || "los niños";
 
   function sinCole(k) {
     for (const e of OF.escolar || []) if ((e.tipo === "vacaciones" || e.tipo === "no_lectivo") && k >= e.desde && k <= e.hasta) return e;
@@ -108,6 +159,12 @@ h1{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 10px}
     const c = i >= 0 && i < V.dias.length ? V.dias[i] : "-";
     return c === "1" ? "sin" : c === "0" ? "con" : "nd";
   }
+  function propDe(k) {
+    for (const x of V.aceptadas || []) if (k >= x.desde && k <= x.hasta) return "acep";
+    for (const x of P.lista) if (x.estado === "pendiente" && k >= x.desde && k <= x.hasta) return "prop";
+    for (const x of P.lista) if (x.estado === "aceptada" && k >= x.desde && k <= x.hasta) return "acep";
+    return "";
+  }
   function pintar() {
     const { y, m } = vista;
     const casa = V.casa || "casa 1", otra = V.otra || "la otra casa";
@@ -115,24 +172,67 @@ h1{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 10px}
     const off = (primero.getDay() + 6) % 7;
     const finVista = (() => { const d = new Date(+V.desde.slice(0, 4), +V.desde.slice(5, 7) - 1, +V.desde.slice(8, 10) + V.dias.length - 1); return key(d.getFullYear(), d.getMonth(), d.getDate()); })();
     const minM = V.desde.slice(0, 7), maxM = finVista.slice(0, 7), estaM = y + "-" + pad(m + 1);
+    const ra = EL.a && EL.b ? (EL.a < EL.b ? EL.a : EL.b) : EL.a, rb = EL.a && EL.b ? (EL.a < EL.b ? EL.b : EL.a) : EL.a;
     let h = '<div class="nav"><button id="prev" aria-label="Mes anterior"' + (estaM <= minM ? " disabled" : "") + '>‹</button><b>' + MESES[m].charAt(0).toUpperCase() + MESES[m].slice(1) + " <small>" + y + '</small></b><button id="next" aria-label="Mes siguiente"' + (estaM >= maxM ? " disabled" : "") + ">›</button></div>";
-    h += '<div class="cal"><div class="dow">' + ["L","M","X","J","V","S","D"].map((d) => "<span>" + d + "</span>").join("") + "</div>";
-    let celdas = [];
+    if (EL.activo) h += '<div class="aviso">' + (!EL.a ? "Toca el primer día de tus vacaciones." : !EL.b ? "Ahora toca el último día (o el mismo si es solo uno)." : "Vacaciones " + rangoTxt(ra, rb) + ".") + "</div>";
+    h += '<div class="cal' + (EL.activo ? " elegir" : "") + '"><div class="dow">' + ["L","M","X","J","V","S","D"].map((d) => "<span>" + d + "</span>").join("") + "</div>";
+    const celdas = [];
     for (let i = 0; i < off; i++) celdas.push('<div class="d vacio"></div>');
     for (let d = 1; d <= dim; d++) {
-      const k = key(y, m, d), w = (off + d - 1) % 7, e = estado(k), f = OF.festivos[k], sc = sinCole(k);
-      const cls = ["d", e === "sin" ? "sin" : e === "nd" ? "nd" : "", w > 4 ? "wkd" : "", f ? "fest" : "", k === hoy ? "hoy" : ""].filter(Boolean).join(" ");
-      celdas.push('<div class="' + cls + '" title="' + esc(e === "sin" ? "Con " + otra : e === "con" ? "Con " + casa : "Sin datos") + '"><span class="n">' + d + "</span>" +
-        (f ? '<i class="f">' + esc(f.nombre) + "</i>" : sc && w < 5 ? '<i class="s">Sin cole</i>' : "") + "</div>");
+      const k = key(y, m, d), w = (off + d - 1) % 7, e = estado(k), f = OF.festivos[k], sc = sinCole(k), pr = propDe(k);
+      const sel = EL.activo && ra && k >= ra && k <= rb;
+      const cls = ["d", pr ? pr : e === "sin" ? "sin" : e === "nd" ? "nd" : "", w > 4 ? "wkd" : "", f ? "fest" : "", k === hoy ? "hoy" : "", sel ? "sel" : ""].filter(Boolean).join(" ");
+      celdas.push('<div class="' + cls + '" data-k="' + k + '" title="' + esc(e === "sin" ? "Con " + otra : e === "con" ? "Con " + casa : "Sin datos") + '"><span class="n">' + d + "</span>" +
+        (pr ? '<i class="v">' + (pr === "acep" ? "Vac." : "Prop.") + "</i>" : f ? '<i class="f">' + esc(f.nombre) + "</i>" : sc && w < 5 ? '<i class="s">Sin cole</i>' : "") + "</div>");
     }
     while (celdas.length % 7) celdas.push('<div class="d vacio"></div>');
     for (let i = 0; i < celdas.length; i += 7) h += '<div class="wk">' + celdas.slice(i, i + 7).join("") + "</div>";
     h += "</div>";
-    h += '<div class="leyenda"><span><i class="sw"></i>Con ' + esc(casa) + '</span><span><i class="sw sin"></i>Con ' + esc(otra) + '</span><span style="color:var(--hol)">Festivo</span><span style="color:var(--sch)">Sin cole</span></div>';
+    h += '<div class="leyenda"><span><i class="sw"></i>Con ' + esc(casa) + '</span><span><i class="sw sin"></i>Con ' + esc(otra) + "</span>" +
+      (puedeProponer ? '<span><i class="sw" style="background:#ccfbf1;border-color:var(--ext)"></i>Vacaciones con ' + esc(otra) + "</span>" : "") +
+      '<span style="color:var(--hol)">Festivo</span><span style="color:var(--sch)">Sin cole</span></div>';
+    if (puedeProponer) {
+      if (!EL.activo) {
+        if (EL.ok) h += '<div class="aviso">' + esc(EL.ok) + "</div>";
+        h += '<button class="btn pri" id="proponer">Proponer vacaciones con ' + esc(nn()) + "</button>";
+      } else {
+        h += '<div class="panel">' + (EL.a && EL.b ? "<h2>Vacaciones " + esc(rangoTxt(ra, rb)) + '</h2><label>Si quieres, escribe algo para ' + esc(casa) + ':<textarea id="nota" rows="2" placeholder="Por ejemplo: viaje al pueblo"></textarea></label>' +
+          '<button class="btn pri" id="enviar"' + (EL.enviando ? " disabled" : "") + ">" + (EL.enviando ? "Enviando…" : "Enviar a " + esc(casa)) + "</button>" : "") +
+          '<button class="btn sec" id="cancelar">Cancelar</button></div>';
+      }
+      const mias = P.lista.filter((x) => x.estado !== "retirada").slice().sort((a, b) => (a.desde < b.desde ? 1 : -1));
+      if (mias.length) h += '<div class="panel"><h2>Tus propuestas</h2><ul class="props">' + mias.map((x) =>
+        "<li><span>" + esc(rangoTxt(x.desde, x.hasta).replace(/^./, (c) => c.toUpperCase())) + (x.estado === "pendiente" ? '<button class="retirar" data-retirar="' + esc(x.id) + '">Retirar</button>' : "") + '</span><span class="chip ' + x.estado + '">' + ({ pendiente: "Esperando respuesta", aceptada: "Aceptada", rechazada: "No aceptada" }[x.estado] || x.estado) + "</span></li>").join("") + "</ul></div>";
+    }
     h += '<div class="pie">Actualizado el ' + (V.actualizado ? new Date(V.actualizado).toLocaleString("es-ES", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "—") + "</div>";
     $("app").innerHTML = h;
     $("prev").onclick = () => { vista.m--; if (vista.m < 0) { vista.m = 11; vista.y--; } pintar(); };
     $("next").onclick = () => { vista.m++; if (vista.m > 11) { vista.m = 0; vista.y++; } pintar(); };
+    if ($("proponer")) $("proponer").onclick = () => { Object.assign(EL, { activo: true, a: null, b: null, ok: "" }); pintar(); };
+    if ($("cancelar")) $("cancelar").onclick = () => { Object.assign(EL, { activo: false, a: null, b: null }); pintar(); };
+    if ($("enviar")) $("enviar").onclick = enviar;
+    document.querySelectorAll("[data-retirar]").forEach((b) => (b.onclick = async () => {
+      if (!confirm("¿Retirar esta propuesta?")) return;
+      await guardarPropuestas((l) => l.map((x) => (x.id === b.dataset.retirar && x.estado === "pendiente" ? Object.assign({}, x, { estado: "retirada" }) : x)));
+      pintar();
+    }));
+    if (EL.activo) document.querySelectorAll(".cal .d[data-k]").forEach((c) => (c.onclick = () => {
+      const k = c.dataset.k;
+      if (k < hoy) return;
+      if (!EL.a || (EL.a && EL.b)) { EL.a = k; EL.b = null; } else EL.b = k;
+      pintar();
+    }));
+  }
+  async function enviar() {
+    const a = EL.a < EL.b ? EL.a : EL.b, b = EL.a < EL.b ? EL.b : EL.a;
+    const nota = ($("nota") && $("nota").value.trim()) || "";
+    EL.enviando = true; pintar();
+    const nueva = { id: "p" + Date.now().toString(36), desde: a, hasta: b, nota, estado: "pendiente", creada: new Date().toISOString() };
+    const ok = await guardarPropuestas((l) => l.concat([nueva]));
+    EL.enviando = false;
+    if (ok) Object.assign(EL, { activo: false, a: null, b: null, ok: "Enviada. " + (V.casa || "") + " la verá en su app y aquí te aparecerá si la acepta." });
+    else alert("No se ha podido enviar. Inténtalo otra vez en un rato.");
+    pintar();
   }
   document.addEventListener("keydown", (e) => {
     if (!V) return;
@@ -153,8 +253,9 @@ h1{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 10px}
     if (of) OF = of;
     if (!obj) { mensaje("Este enlace ya no funciona", "Pide uno nuevo a quien te lo envió."); return; }
     try { V = await descifrar(obj); } catch (e) { mensaje("Este enlace ya no funciona", "Pide uno nuevo a quien te lo envió."); return; }
-    $("titulo").textContent = "Calendario de los niños" + (V.casa ? " · " + V.casa : "");
+    $("titulo").textContent = V.ninos ? "Calendario de " + V.ninos : "Calendario de los niños" + (V.casa ? " · " + V.casa : "");
     document.title = $("titulo").textContent;
+    if (V.prop) await leerPropuestas();
     pintar();
   })();
 })();

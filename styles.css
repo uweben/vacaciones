@@ -726,3 +726,16 @@ body.vf-ninguna .day.v-ext .n { background: transparent !important; color: inher
 .paso.ext header { box-shadow: inset 4px 0 0 var(--ext); }
 #pedirTexto { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; resize: vertical; }
 .pedir-fin { margin-top: 12px; }
+
+/* Ajustes delicados: para quien no gestiona la app, recuadro rojo y aviso */
+body.no-admin .card.profunda { border: 2px solid #dc2626; box-shadow: 0 0 0 4px #fee2e2; position: relative; padding-top: 42px; }
+body.no-admin .card.profunda::before {
+  content: "⚠ Configuración avanzada: cámbiala solo si estás segura"; position: absolute; top: 0; left: 0; right: 0;
+  background: #fee2e2; color: #991b1b; font-size: 12px; font-weight: 700; padding: 7px 12px; border-radius: 10px 10px 0 0;
+}
+.propuestas-card { border: 2px solid #0d9488; }
+.propuesta { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; font-size: 13px; }
+.propuesta:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.propuesta p { margin: 0 0 8px; }
+/* Quien no gestiona la app no tiene la pestaña Resumen */
+body.no-admin .tab[data-view="resumen"], body.no-admin #view-resumen { display: none !important; }

@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.14.0";
+  const APP_VERSION = "1.15.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -92,7 +92,8 @@
       },
       custodia: { base: null, cambios: [], excepciones: {}, dias: {}, reglasEscolares: {}, sigue: "" },
       vacaciones: {},
-      notas: {}
+      notas: {},
+      externas: {}
     };
   }
 
@@ -140,6 +141,8 @@
     if (c.solicitud && typeof c.solicitud === "object") d.config.solicitud = { correo: String(c.solicitud.correo || ""), sesame: !!c.solicitud.sesame };
     d.vacaciones = raw.vacaciones && typeof raw.vacaciones === "object" ? raw.vacaciones : {};
     d.notas = raw.notas && typeof raw.notas === "object" ? raw.notas : {};
+    // Vacaciones de la otra casa aceptadas (propuestas de un lector): { id: { lector, quien, desde, hasta, nota } }
+    d.externas = raw.externas && typeof raw.externas === "object" ? raw.externas : {};
     return d;
   }
 
@@ -968,7 +971,7 @@
      4b. Varias personas: usuarios.json, datos de los demás y vistas para lectores
      ------------------------------------------------------------------------ */
   const COLORES_OTROS = ["#7c3aed", "#0e7490", "#be185d", "#4d7c0f"];
-  const yo = () => ST.ajustes.usuario || "principal";
+  function yo() { return ST.ajustes.usuario || "principal"; }
   function persona(id) {
     const u = ST.usuarios;
     return (u && u.personas && u.personas[id]) || null;
@@ -1109,6 +1112,7 @@
     enlazarSeguimientos();
     render();
     programarVistas();
+    cargarPropuestas();
   }
 
   async function guardarUsuarios(mensaje) {
@@ -1174,7 +1178,14 @@
       const e = ST.motor.estadoDia(x, d.custodia);
       dias += e.sin === true ? "1" : e.sin === false ? "0" : "-";
     }
-    return { v: 1, casa: p.nombre || "", otra: p.otraCasa || "", lector: lector.nombre || "", desde, dias };
+    const out = { v: 1, casa: p.nombre || "", otra: p.otraCasa || "", ninos: p.ninos || "", lector: lector.nombre || "", desde, dias };
+    // Quien puede proponer días recibe, cifrado, el acceso solo al repositorio de propuestas
+    const pr = ST.usuarios && ST.usuarios.propuestas;
+    if (lector.propuestas && pr && pr.repo && pr.token) out.prop = { o: ST.ajustes.owner, r: pr.repo, t: pr.token, id: lector.id };
+    // Vacaciones del lector ya aceptadas (para que las vea marcadas)
+    const ext = Object.entries(d.externas || {}).filter(([, e]) => e.lector === lector.id).map(([id, e]) => ({ id, desde: e.desde, hasta: e.hasta }));
+    if (ext.length) out.aceptadas = ext;
+    return out;
   }
   let timerVistas = null;
   function programarVistas() {
@@ -1600,8 +1611,10 @@
     // Capas de las otras personas: sus vacaciones (barra) y sus días sin niños (esquina)
     const capasOtros = otrosVisibles().map((id) => ({ id, d: datosOtro(id), color: colorDe(id), nombre: nombreDe(id),
       vac: puedoVer(id, "vacaciones") && capaOtro(id, "vac"), ninos: puedoVer(id, "ninos") && capaOtro(id, "ninos") })).filter((o) => o.d && (o.vac || o.ninos));
+    const verExt = capaOtro("_ext", "vac") && Object.keys(D.externas || {}).length;
     const marcasOtros = (s) => {
       let h = "", n = 0;
+      if (verExt && externaDe(s)) h += '<i class="ov" style="--oc:' + COLOR_EXT + ";bottom:" + (2 + n++ * 5) + 'px" aria-hidden="true"></i>';
       for (const o of capasOtros) {
         const v = o.vac && o.d.vacaciones[s];
         if (v) h += '<i class="ov e-' + v.estado + '" style="--oc:' + o.color + ";bottom:" + (2 + n++ * 5) + 'px" aria-hidden="true"></i>';
@@ -1673,7 +1686,7 @@
           if (s === UI.sel) cls.push("sel");
           if (s === UI.rangoInicio) cls.push("range-start");
           const etiqueta = fechaLarga(s) + (fest[s] ? ", festivo: " + fest[s].nombre : "") + (v ? ", vacaciones " + nombreBolsa(v.bolsa) + " " + ESTADOS[v.estado] : "");
-          html += '<button class="' + cls.join(" ") + '" type="button" data-d="' + s + '" aria-label="' + esc(etiqueta) + '"><span class="n">' + parse(s).getUTCDate() + "</span>" + (v && v.bolsa === "navidad" ? '<i class="star" aria-hidden="true">★</i>' : "") + (capasOtros.length ? marcasOtros(s) : "") + "</button>";
+          html += '<button class="' + cls.join(" ") + '" type="button" data-d="' + s + '" aria-label="' + esc(etiqueta) + '"><span class="n">' + parse(s).getUTCDate() + "</span>" + (v && v.bolsa === "navidad" ? '<i class="star" aria-hidden="true">★</i>' : "") + (capasOtros.length || verExt ? marcasOtros(s) : "") + "</button>";
         }
         html += "</div>";
       }
@@ -1714,6 +1727,8 @@
       const anioI = M.anioImputacion(s, v, D.config);
       tags.push('<span class="tag ' + ({ ord: "o", nav: "n", ext: "x" }[claseBolsa(v.bolsa)]) + '">' + esc(nombreBolsa(v.bolsa)) + (v.bolsa === "comp" ? "" : " · cuenta para " + anioI) + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
     } else if (M.esLaborable(s)) tags.push('<span class="tag">Laborable</span>');
+    const ex = externaDe(s);
+    if (ex) tags.unshift('<span class="tag ot" style="--oc:' + COLOR_EXT + '">Vacaciones de ' + esc(ex.quien) + " con " + esc(nombreNinos()) + "</span>");
     const pin = UI.tool === "ver" && !esMovil()
       ? (UI.fijado
         ? ' <button type="button" class="pin on" id="pinBtn" title="Soltar (Esc o clic otra vez en el día)">Fijado ✕</button>'
@@ -2556,6 +2571,8 @@
     document.querySelector(".brand-title").textContent = "Vacaciones" + (varios && p && p.nombre ? " · " + p.nombre : "");
     document.querySelectorAll(".tab-link").forEach((a) => a.classList.toggle("hidden", !soyAdmin()));
     document.body.classList.toggle("sin-portal", !!(p && p.portal === false));
+    document.body.classList.toggle("no-admin", !soyAdmin());
+    if (!soyAdmin() && UI.vista === "resumen") { UI.vista = "calendario"; setTimeout(render, 0); }
     $("copiarDeBtn").classList.toggle("hidden", !otros.some((id) => datosOtro(id)));
     // Capas de las demás personas en la leyenda
     let box = $("capasOtros");
@@ -2574,7 +2591,8 @@
         render();
       });
     }
-    box.innerHTML = otros.map((id) => {
+    const hayExt = Object.keys(ST.datos.externas || {}).length;
+    box.innerHTML = (hayExt ? '<label class="check"><input type="checkbox" data-otro="_ext" data-que="vac"' + (capaOtro("_ext", "vac") ? " checked" : "") + '> <i class="lg-ov" style="--oc:' + COLOR_EXT + '"></i>Vacaciones de ' + esc(Array.from(new Set(Object.values(ST.datos.externas).map((e) => e.quien))).join(", ")) + "</label>" : "") + otros.map((id) => {
       const col = colorDe(id), nom = esc(nombreDe(id));
       return (puedoVer(id, "vacaciones") ? '<label class="check"><input type="checkbox" data-otro="' + esc(id) + '" data-que="vac"' + (capaOtro(id, "vac") ? " checked" : "") + '> <i class="lg-ov" style="--oc:' + col + '"></i>Vacaciones de ' + nom + "</label>" : "") +
         (puedoVer(id, "ninos") ? '<label class="check"><input type="checkbox" data-otro="' + esc(id) + '" data-que="ninos"' + (capaOtro(id, "ninos") ? " checked" : "") + '> <i class="lg-oc" style="--oc:' + col + '"></i>' + nom + ": sin niños (esquina)</label>" : "");
@@ -2755,7 +2773,8 @@
       h += '<div class="u-persona' + (per.activo === false ? " baja" : "") + '" data-id="' + esc(id) + '">' +
         '<div class="u-cab"><b>' + esc(per.nombre) + "</b><small>" + (per.admin ? "Gestiona" : per.activo === false ? "De baja" : "Activa") + " · archivo " + esc(per.archivo) + "</small></div>" +
         '<div class="row-inputs"><label class="field">Nombre<input type="text" data-campo="nombre" value="' + esc(per.nombre) + '"></label>' +
-        '<label class="field">Nombre de la otra casa (lo ven sus lectores)<input type="text" data-campo="otraCasa" value="' + esc(per.otraCasa || "") + '" placeholder="Por ejemplo, el de su ex"></label></div>';
+        '<label class="field">Nombre de la otra casa (lo ven sus lectores)<input type="text" data-campo="otraCasa" value="' + esc(per.otraCasa || "") + '" placeholder="Por ejemplo, el de su ex"></label>' +
+        '<label class="field">Su calendario se llama «Calendario de…»<input type="text" data-campo="ninos" value="' + esc(per.ninos || "") + '" placeholder="los niños"></label></div>';
       if (!esYo && !per.admin) {
         const ve = per.ve || {};
         h += '<div class="u-ve"><span>Ve de los demás:</span>' + ids.filter((x) => x !== id).map((x) =>
@@ -2779,13 +2798,19 @@
     const lec = U.lectores || [];
     h += lec.length ? "" : '<p class="hint">Aún no hay lectores.</p>';
     for (const l of lec) {
-      h += '<div class="u-lector" data-lector="' + esc(l.id) + '"><div class="u-cab"><b>' + esc(l.nombre) + "</b><small>Ve los niños de " + esc(nombreDe(l.casa)) + "</small></div>" +
-        botonesEnlace(enlaceLector(l), "Calendario de los niños:") +
+      h += '<div class="u-lector" data-lector="' + esc(l.id) + '"><div class="u-cab"><b>' + esc(l.nombre) + "</b><small>Ve el calendario de " + esc(nombreNinos(l.casa)) + " (casa de " + esc(nombreDe(l.casa)) + ")</small></div>" +
+        botonesEnlace(enlaceLector(l), "Calendario de " + nombreNinos(l.casa) + ":") +
+        '<label class="check"><input type="checkbox" data-lector-prop' + (l.propuestas ? " checked" : "") + "> Puede proponer vacaciones con " + esc(nombreNinos(l.casa)) + " (le llegan a " + esc(nombreDe(l.casa)) + " para aceptarlas)</label>" +
         '<div class="row-btns"><button type="button" class="ghost-btn dark small" data-nueva-clave>Cambiar enlace</button><button type="button" class="ghost-btn dark small danger" data-quitar-lector>Quitar</button></div></div>';
     }
     h += '<details class="u-nueva"><summary>＋ Añadir lector</summary><div class="row-inputs"><label class="field">Nombre<input id="uLecNombre" type="text"></label>' +
       '<label class="field">Ve los niños de<select id="uLecCasa">' + ids.map((x) => '<option value="' + esc(x) + '">' + esc(U.personas[x].nombre) + "</option>").join("") + "</select></label></div>" +
       '<button id="uLecNuevo" type="button" class="primary-btn small">Añadir y crear enlace</button></details>';
+    const pr = U.propuestas || {};
+    h += '<h3 class="sub-title">Propuestas de los lectores</h3><p class="hint">Para que un lector pueda proponer días desde su enlace: repositorio privado <b>' + esc(pr.repo || "vacaciones-propuestas") + "</b> y un token solo para él (Contents: Read and write). Tu token y el de quien reciba propuestas también tienen que llegar a ese repositorio.</p>" +
+      '<div class="row-inputs"><label class="field">Repositorio<input id="uPropRepo" type="text" value="' + esc(pr.repo || "vacaciones-propuestas") + '"></label>' +
+      '<label class="field">Token de propuestas' + (pr.token ? " (ya guardado)" : "") + '<input id="uPropToken" type="password" autocomplete="off" placeholder="' + (pr.token ? "••••••••  (pega otro para cambiarlo)" : "github_pat_…") + '"></label>' +
+      '<button id="uPropGuardar" type="button" class="primary-btn small">Guardar</button></div>';
     if (ESTADO_COMPARTIR.publicacion) h += '<p class="hint">' + esc(ESTADO_COMPARTIR.publicacion) + "</p>";
     P.innerHTML = h;
     enlazarUsuarios();
@@ -2851,6 +2876,17 @@
         if (await guardarUsuarios("cambia el enlace de " + l.nombre)) { renderUsuarios(); publicarVistas(); }
       };
     });
+    P.querySelectorAll("[data-lector-prop]").forEach((cb) => (cb.onchange = async () => {
+      const l = (U.lectores || []).find((x) => x.id === cb.closest(".u-lector").dataset.lector);
+      l.propuestas = cb.checked;
+      if (await guardarUsuarios((cb.checked ? "activa" : "quita") + " propuestas de " + l.nombre)) publicarVistas();
+    }));
+    $("uPropGuardar").onclick = async () => {
+      const repo = $("uPropRepo").value.trim() || "vacaciones-propuestas", t = $("uPropToken").value.trim();
+      if (t && !/^(github_pat_|ghp_)/.test(t)) { toast("Pega el token que empieza por github_pat_.", "warn"); return; }
+      U.propuestas = Object.assign({}, U.propuestas || {}, { repo }, t ? { token: t } : {});
+      if (await guardarUsuarios("configura las propuestas de lectores")) { renderUsuarios(); publicarVistas(); }
+    };
     const ln = $("uLecNuevo");
     if (ln) ln.onclick = async () => {
       const nombre = $("uLecNombre").value.trim();
@@ -2939,8 +2975,9 @@
     }
     card.classList.remove("hidden");
     const mios = (ST.usuarios.lectores || []).filter((l) => l.casa === yo() && l.activo !== false);
-    let h = '<h2 class="card-title">Compartir mi calendario de niños</h2><p class="hint">Quien tenga el enlace ve solo tus días con y sin niños, con festivos y cole. Nada de vacaciones.</p>';
-    h += mios.length ? mios.map((l) => '<div class="u-lector" data-lector="' + esc(l.id) + '"><div class="u-cab"><b>' + esc(l.nombre) + "</b></div>" + botonesEnlace(enlaceLector(l), "Calendario de los niños:") + "</div>").join("")
+    const nn = nombreNinos();
+    let h = '<h2 class="card-title">Compartir el calendario de ' + esc(nn) + '</h2><p class="hint">Quien tenga el enlace ve solo el calendario de ' + esc(nn) + " (en qué casa toca cada día), con festivos y cole. Nada de vacaciones.</p>";
+    h += mios.length ? mios.map((l) => '<div class="u-lector" data-lector="' + esc(l.id) + '"><div class="u-cab"><b>' + esc(l.nombre) + "</b>" + (l.propuestas ? "<small>Puede proponerte vacaciones con " + esc(nn) + "</small>" : "") + "</div>" + botonesEnlace(enlaceLector(l), "Calendario de " + nn + ":") + "</div>").join("")
       : '<p class="hint">Aún no hay nadie. Pide a quien gestiona la app que añada a la persona.</p>';
     if (ESTADO_COMPARTIR.publicacion) h += '<p class="hint">' + esc(ESTADO_COMPARTIR.publicacion) + "</p>";
     card.innerHTML = h;
@@ -3095,6 +3132,111 @@
     $("solActiva").onchange = (e) => cambiar([e.target.checked ? { k: "set", p: ["config", "solicitud"], v: { correo: "", sesame: true } } : { k: "del", p: ["config", "solicitud"] }], "cómo se piden las vacaciones");
     if ($("solCorreo")) $("solCorreo").onchange = (e) => cambiar([{ k: "set", p: ["config", "solicitud", "correo"], v: e.target.value.trim() }], "correo del responsable");
     if ($("solSesame")) $("solSesame").onchange = (e) => cambiar([{ k: "set", p: ["config", "solicitud", "sesame"], v: e.target.checked }], "Sesame");
+  }
+
+
+  /* ------------------------------------------------------------------------
+     8e. Propuestas de lectores (p. ej. la otra casa propone vacaciones con los niños)
+     ------------------------------------------------------------------------ */
+  const PROP = { porLector: {} }; // id lector → { sha, lista }
+  const COLOR_EXT = "#0d9488";
+  function repoPropuestas() {
+    const pr = ST.usuarios && ST.usuarios.propuestas;
+    return pr && pr.repo ? pr.repo : null;
+  }
+  function lectoresConPropuestas() {
+    if (!ST.usuarios) return [];
+    return (ST.usuarios.lectores || []).filter((l) => l.activo !== false && l.propuestas && l.casa === yo());
+  }
+  async function cargarPropuestas() {
+    const repo = repoPropuestas();
+    if (!repo) return;
+    for (const l of lectoresConPropuestas()) {
+      try {
+        const a = await ghLeer(repo, "propuestas/" + l.id + ".json");
+        PROP.porLector[l.id] = a ? { sha: a.sha, lista: (JSON.parse(a.texto).lista || []) } : { sha: null, lista: [] };
+      } catch (e) {
+        anotarError("propuestas: " + e.message);
+      }
+    }
+    renderPropuestas();
+  }
+  function nombreNinos(id) {
+    const p = persona(id || yo());
+    return p && p.ninos ? p.ninos : "los niños";
+  }
+  function renderPropuestas() {
+    let card = $("propuestasCard");
+    const pend = [];
+    for (const l of lectoresConPropuestas()) {
+      for (const x of (PROP.porLector[l.id] && PROP.porLector[l.id].lista) || []) if (x.estado === "pendiente") pend.push({ l, x });
+    }
+    if (!pend.length) { if (card) card.remove(); return; }
+    if (!card) {
+      card = document.createElement("section");
+      card.id = "propuestasCard";
+      card.className = "card propuestas-card";
+      $("alertasCard").before(card);
+    }
+    card.innerHTML = '<h2 class="card-title">Propuestas</h2>' + pend.map(({ l, x }) =>
+      '<div class="propuesta" data-l="' + esc(l.id) + '" data-p="' + esc(x.id) + '"><p><b>' + esc(l.nombre) + "</b> propone vacaciones con " + esc(nombreNinos()) + ": <b>" + esc(rangoTexto(x.desde, x.hasta)) + "</b>" + (x.nota ? "<br><i>«" + esc(x.nota) + "»</i>" : "") + "</p>" +
+      '<div class="row-btns"><button type="button" class="primary-btn small" data-aceptar>Aceptar</button><button type="button" class="ghost-btn dark small" data-rechazar>No aceptar</button><button type="button" class="ghost-btn dark small" data-ver>Ver en el calendario</button></div></div>').join("");
+    card.querySelectorAll(".propuesta").forEach((box) => {
+      const l = lectoresConPropuestas().find((y) => y.id === box.dataset.l);
+      const x = PROP.porLector[l.id].lista.find((y) => y.id === box.dataset.p);
+      box.querySelector("[data-aceptar]").onclick = () => responderPropuesta(l, x, true);
+      box.querySelector("[data-rechazar]").onclick = () => responderPropuesta(l, x, false);
+      box.querySelector("[data-ver]").onclick = () => {
+        UI.vista = "calendario"; UI.anio = yearOf(x.desde); UI.mes = parse(x.desde).getUTCMonth(); UI.sel = x.desde; UI.fijado = true;
+        render();
+        const el = document.querySelector('.day[data-d="' + x.desde + '"]');
+        if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+      };
+    });
+  }
+  /** Guarda el estado de una propuesta en su archivo (reintenta si el lector ha escrito a la vez) */
+  async function escribirPropuesta(l, idProp, cambios) {
+    const repo = repoPropuestas(), path = "propuestas/" + l.id + ".json";
+    for (let i = 0; i < 3; i++) {
+      const a = await ghLeer(repo, path);
+      const obj = a ? JSON.parse(a.texto) : { lista: [] };
+      const x = (obj.lista || []).find((y) => y.id === idProp);
+      if (!x) return null;
+      Object.assign(x, cambios);
+      try {
+        const sha = await ghEscribir(repo, path, JSON.stringify(obj, null, 2) + "\n", a ? a.sha : null, "Respuesta a una propuesta");
+        PROP.porLector[l.id] = { sha, lista: obj.lista };
+        return x;
+      } catch (e) {
+        if (e.status === 409 || e.status === 422) continue;
+        throw e;
+      }
+    }
+    return null;
+  }
+  async function responderPropuesta(l, x, acepta) {
+    if (acepta && !confirm("¿Aceptar? Del " + rangoTexto(x.desde, x.hasta) + " " + nombreNinos() + " estará con " + l.nombre + " y el calendario se cambiará esos días.")) return;
+    try {
+      const r = await escribirPropuesta(l, x.id, { estado: acepta ? "aceptada" : "rechazada", respondida: new Date().toISOString() });
+      if (!r) { toast("Esa propuesta ya no existe.", "warn"); cargarPropuestas(); return; }
+    } catch (e) {
+      toast("No he podido responder (" + e.message + "). Revisa la conexión.", "err");
+      return;
+    }
+    if (acepta) {
+      const ops = [{ k: "set", p: ["externas", x.id], v: { lector: l.id, quien: l.nombre, desde: x.desde, hasta: x.hasta, nota: x.nota || "" } }];
+      for (let d = x.desde; d <= x.hasta; d = addDays(d, 1)) ops.push({ k: "set", p: ["custodia", "dias", d], v: true });
+      cambiar(ops, "acepta las vacaciones de " + l.nombre + " " + x.desde + " a " + x.hasta);
+      toast("Aceptada. Esos días " + nombreNinos() + " está con " + l.nombre + "; " + l.nombre + " lo verá en su enlace en unos minutos.");
+    } else {
+      toast("Propuesta no aceptada. " + l.nombre + " lo verá en su enlace.");
+    }
+    renderPropuestas();
+  }
+  /** Marca en el calendario las vacaciones aceptadas de la otra casa */
+  function externaDe(s) {
+    for (const [id, e] of Object.entries(ST.datos.externas || {})) if (s >= e.desde && s <= e.hasta) return Object.assign({ id }, e);
+    return null;
   }
 
   /* ------------------------------------------------------------------------
