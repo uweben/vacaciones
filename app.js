@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.12.0";
+  const APP_VERSION = "1.13.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -76,7 +76,7 @@
      2. Modelo de datos
      ------------------------------------------------------------------------ */
   const ESTADOS = { plan: "Previsto, por pedir", pendiente: "Pedido, sin aprobar", aprobado: "Aprobado" };
-  const BOLSAS = { ordinaria: "Ordinaria", navidad: "Navidad" };
+  const BOLSAS = { ordinaria: "Ordinaria", navidad: "Navidad", comp: "Compensación" };
 
   function datosVacios() {
     return {
@@ -86,11 +86,14 @@
         cupoNavidad: 3,
         ventanaNavidad: { desde: "12-20", hasta: "01-07" },
         prorrogaOrdinarios: "01-06",
-        cuposPorAnio: {}
+        cuposPorAnio: {},
+        extras: [],
+        compensacion: false
       },
       custodia: { base: null, cambios: [], excepciones: {}, dias: {}, reglasEscolares: {}, sigue: "" },
       vacaciones: {},
-      notas: {}
+      notas: {},
+      compensacion: { registros: [] }
     };
   }
 
@@ -115,8 +118,16 @@
     d.custodia.dias = cu.dias && typeof cu.dias === "object" ? cu.dias : {};
     d.custodia.reglasEscolares = cu.reglasEscolares && typeof cu.reglasEscolares === "object" ? cu.reglasEscolares : {};
     d.custodia.sigue = typeof cu.sigue === "string" ? cu.sigue : "";
+    // Bolsas extra (p. ej. un puente al año o el 24 o el 31 de diciembre) y días de compensación
+    d.config.extras = Array.isArray(c.extras) ? c.extras.filter((e) => e && /^x[a-z0-9-]+$/.test(e.id)).map((e) => ({
+      id: e.id, nombre: String(e.nombre || "Extra"), cupo: Number.isFinite(e.cupo) ? e.cupo : 0,
+      solo: Array.isArray(e.solo) ? e.solo.filter((m) => /^\d\d-\d\d$/.test(m)) : []
+    })) : [];
+    d.config.compensacion = !!c.compensacion;
     d.vacaciones = raw.vacaciones && typeof raw.vacaciones === "object" ? raw.vacaciones : {};
     d.notas = raw.notas && typeof raw.notas === "object" ? raw.notas : {};
+    const co = raw.compensacion || {};
+    d.compensacion = { registros: Array.isArray(co.registros) ? co.registros.filter((r) => r && /^\d{4}-\d\d-\d\d$/.test(r.fecha)) : [] };
     return d;
   }
 
@@ -331,7 +342,13 @@
       const usar = (d, b, a) => { asign[d] = { bolsa: b, anio: a }; libres[k(b, a)]--; };
       const quedan = (b, a) => libres[k(b, a)] > 0;
       const orden = dias.slice().sort();
-      if (modo === "navidad") {
+      const extra = (cfg.extras || []).find((e) => e.id === modo);
+      if (extra || modo === "comp") {
+        for (const d of orden) {
+          if (extra && extra.solo.length && !extra.solo.includes(d.slice(5))) fuera.push(d);
+          else usar(d, modo, yearOf(d));
+        }
+      } else if (modo === "navidad") {
         for (const d of orden) {
           const an = anioNavidad(d, cfg);
           if (an === null) fuera.push(d);
@@ -382,10 +399,12 @@
 
     function cupos(anio, cfg) {
       const o = (cfg.cuposPorAnio || {})[anio] || {};
-      return {
+      const r = {
         ordinaria: Number.isFinite(o.ordinaria) ? o.ordinaria : cfg.cupoOrdinario,
         navidad: Number.isFinite(o.navidad) ? o.navidad : cfg.cupoNavidad
       };
+      for (const e of cfg.extras || []) r[e.id] = Number.isFinite(o[e.id]) ? o[e.id] : e.cupo;
+      return r;
     }
     function anioImputacion(s, v, cfg) {
       if (Number.isFinite(v.anio)) return v.anio;
@@ -396,8 +415,11 @@
       // Cinco grupos que no se solapan y suman el cupo: disfrutados + aprobados + pedidos + porPedir + disponibles
       const vacia = (cupo) => ({ cupo, asignados: 0, disfrutados: 0, proximos: 0, disponibles: cupo, plan: 0, pendiente: 0, aprobado: 0, aprobados: 0, pedidos: 0, porPedir: 0, pasadosSinPedir: 0 });
       const r = { ordinaria: vacia(cu.ordinaria), navidad: vacia(cu.navidad), noCuentan: [] };
+      for (const e of datos.config.extras || []) r[e.id] = vacia(cu[e.id]);
+      // Compensación: no va por años; es una cuenta corriente (ganados menos usados)
+      if (datos.config.compensacion) r.comp = vacia(compensacionGanada(datos).dias);
       for (const [s, v] of Object.entries(datos.vacaciones)) {
-        if (anioImputacion(s, v, datos.config) !== anio) continue;
+        if (v.bolsa !== "comp" && anioImputacion(s, v, datos.config) !== anio) continue;
         const b = r[v.bolsa];
         if (!b) continue;
         if (!esLaborable(s)) { r.noCuentan.push(s); continue; }
@@ -413,9 +435,23 @@
           else b.porPedir++;
         }
       }
-      r.ordinaria.disponibles = r.ordinaria.cupo - r.ordinaria.asignados;
-      r.navidad.disponibles = r.navidad.cupo - r.navidad.asignados;
+      for (const b of Object.keys(r)) if (b !== "noCuentan") r[b].disponibles = r[b].cupo - r[b].asignados;
       return r;
+    }
+    /**
+     * Días de compensación ganados: un día por cada jornada de 5 h o más; las de menos de 5 h
+     * se van sumando y cada 5 h acumuladas dan otro día. Además, días sueltos (p. ej. por un deseo cumplido).
+     */
+    function compensacionGanada(datos) {
+      let dias = 0, horasSueltas = 0;
+      for (const r of (datos.compensacion && datos.compensacion.registros) || []) {
+        if (Number.isFinite(r.dias) && r.dias > 0) { dias += r.dias; continue; }
+        const h = Number(r.horas) || 0;
+        if (h >= 5) dias += 1;
+        else if (h > 0) horasSueltas += h;
+      }
+      const deHoras = Math.floor(horasSueltas / 5 + 1e-9);
+      return { dias: dias + deHoras, horasPendientes: Math.round((horasSueltas - deHoras * 5) * 100) / 100 };
     }
 
     function avisos(anio, datos, hoy) {
@@ -455,6 +491,12 @@
       if (s.noCuentan.length) {
         out.push({ nivel: "warn", texto: plural(s.noCuentan.length, "día marcado cae", "días marcados caen") + " en festivo o fin de semana y no " + (s.noCuentan.length === 1 ? "cuenta" : "cuentan") + ": " + s.noCuentan.map((x) => fechaCorta(x)).join(", ") + "." });
       }
+      for (const e of datos.config.extras || []) {
+        const x = s[e.id];
+        if (x.disponibles < 0) out.push({ nivel: "bad", texto: "Te has pasado " + plural(-x.disponibles, "día", "días") + " en «" + e.nombre + "» de " + anio + "." });
+        else if (anio === anioActual && x.disponibles > 0) out.push({ nivel: "warn", texto: "Aún no has usado " + (x.disponibles === 1 ? "1 día" : x.disponibles + " días") + " de «" + e.nombre + "» de " + anio + "." });
+      }
+      if (s.comp && s.comp.disponibles < 0) out.push({ nivel: "bad", texto: "Has usado " + plural(-s.comp.disponibles, "día", "días") + " de compensación más de los que tienes ganados." });
       return out;
     }
 
@@ -538,7 +580,7 @@
       return out;
     }
 
-    return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, estadoDia, reglaVacaciones, periodoEscolar, aCubrir, VENTANAS, anioNavidad, anioProrroga, repartir, cupos, anioImputacion, saldo, avisos, periodos, puentes };
+    return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, estadoDia, reglaVacaciones, periodoEscolar, aCubrir, VENTANAS, anioNavidad, anioProrroga, repartir, cupos, anioImputacion, saldo, compensacionGanada, avisos, periodos, puentes };
   }
 
   /** "12-20" → "20/12" (formato español para los campos de Ajustes) */
@@ -1385,7 +1427,7 @@
     const c = UI.capas;
     const clases = ["v-" + UI.vista, "vf-" + c.vac];
     for (const k of ["ninos", "escolar", "festivos", "cubrir", "resumen"]) if (!c[k]) clases.push("sin-" + k);
-    const modalAbierto = ["modal", "ninosModal", "portalModal", "copiarModal"].some((id) => !$(id).classList.contains("hidden"));
+    const modalAbierto = ["modal", "ninosModal", "portalModal", "copiarModal", "compModal"].some((id) => !$(id).classList.contains("hidden"));
     if (modalAbierto) clases.push("modal-open");
     document.body.className = clases.join(" ");
     $("capaVac").value = c.vac;
@@ -1401,6 +1443,17 @@
     if (UI.vista === "puentes") renderPuentes();
     if (UI.vista === "ajustes") renderAjustes();
     if (UI.vista === "resumen") renderResumen();
+  }
+
+
+  /* Bolsas: nombre y clase visual (ordinaria azul, Navidad verde, extras y compensación ámbar) */
+  function nombreBolsa(b, cfg) {
+    if (BOLSAS[b]) return b === "navidad" ? "★ Navidad" : BOLSAS[b];
+    const e = ((cfg || (ST.datos && ST.datos.config) || {}).extras || []).find((x) => x.id === b);
+    return e ? e.nombre : b;
+  }
+  function claseBolsa(b) {
+    return b === "ordinaria" ? "ord" : b === "navidad" ? "nav" : "ext";
   }
 
   function renderCabecera() {
@@ -1469,9 +1522,27 @@
         '<div class="bolsa-total">Total: ' + b.cupo + " días" + (b.disponibles < 0 ? " · te pasas en " + -b.disponibles : "") + "</div>" +
         "</div>";
     };
-    $("bolsas").innerHTML =
-      tarjeta("ord", "Ordinaria (STD)", "pedir antes del 31 dic", s.ordinaria) +
-      tarjeta("nav", "★ Navidad (Special)", fmtMD(v.desde).replace(" de ", " ") + " – " + fmtMD(v.hasta).replace(" de ", " "), s.navidad);
+    const cfg = ST.datos.config;
+    const conNav = s.navidad.cupo > 0 || s.navidad.asignados > 0;
+    const sencillo = !conNav && !(cfg.extras || []).length && !cfg.compensacion;
+    // Bolsas pequeñas (un puente, el 24 o el 31, compensación): una tarjeta compacta
+    const mini = (nombre, sub, b, extraHtml) =>
+      '<div class="bolsa ext mini"><div class="bolsa-head"><span class="bolsa-name">' + esc(nombre) + '</span><span class="bolsa-sub">' + sub + "</span></div>" +
+      '<div class="mini-fila"><span>Usados <b>' + (b.disfrutados + b.aprobados + b.pedidos) + "</b></span><span>Por pedir <b>" + b.porPedir + '</b></span><span class="' + (b.disponibles < 0 ? "neg" : "") + '">Libres <b>' + b.disponibles + "</b></span></div>" + (extraHtml || "") + "</div>";
+    let html = tarjeta("ord", sencillo || !conNav ? "Ordinaria" : "Ordinaria (STD)", conNav ? "pedir antes del 31 dic" : "", s.ordinaria);
+    if (conNav) html += tarjeta("nav", "★ Navidad (Special)", fmtMD(v.desde).replace(" de ", " ") + " – " + fmtMD(v.hasta).replace(" de ", " "), s.navidad);
+    for (const e of cfg.extras || []) {
+      if (!s[e.id].cupo && !s[e.id].asignados) continue;
+      html += mini(e.nombre, e.solo.length ? "solo " + e.solo.map((m) => m.slice(3) + "/" + m.slice(0, 2)).join(" o ") : plural(s[e.id].cupo, "día en " + anioB, "días en " + anioB), s[e.id]);
+    }
+    if (cfg.compensacion && s.comp) {
+      const g = ST.motor.compensacionGanada(ST.datos);
+      html += mini("Compensación", "ganados " + g.dias + (g.horasPendientes ? " · " + String(g.horasPendientes).replace(".", ",") + " h acumuladas" : ""), s.comp,
+        '<button type="button" class="ghost-btn dark small comp-btn" id="compApuntar">Apuntar horas o días…</button>');
+    }
+    $("bolsas").innerHTML = html;
+    const ca = $("compApuntar");
+    if (ca) ca.onclick = () => abrirCompensacion();
   }
 
   function avisosOficiales() {
@@ -1498,7 +1569,7 @@
     const av = ST.motor.avisos(UI.anioBolsas, ST.datos, todayStr()).concat(avisosOficiales());
     $("alertasCard").classList.toggle("hidden", av.length === 0);
     const conPortal = !(persona(yo()) && persona(yo()).portal === false);
-    $("alertas").innerHTML = av.map((a) => '<li class="' + a.nivel + '">' + esc(conPortal ? a.texto : a.texto.replace(" en el portal de RR. HH.", ".")) + "</li>").join("");
+    $("alertas").innerHTML = av.map((a) => '<li class="' + a.nivel + '">' + esc(conPortal ? a.texto : a.texto.replace(" en el portal de RR. HH.", ".").replace("RR. HH. exige pedirlos antes del 31 de diciembre", "El año acaba el 31 de diciembre")) + "</li>").join("");
   }
 
   function renderHerramientas() {
@@ -1600,13 +1671,13 @@
           if (M.esHitoEscolar(s)) cls.push("s-hito");
           const v = D.vacaciones[s];
           if (v) {
-            cls.push(v.bolsa === "navidad" ? "v-nav" : "v-ord", "e-" + v.estado);
+            cls.push("v-" + claseBolsa(v.bolsa), "e-" + v.estado);
             if (s < hoy) cls.push("past");
           }
           if (s === hoy) cls.push("today");
           if (s === UI.sel) cls.push("sel");
           if (s === UI.rangoInicio) cls.push("range-start");
-          const etiqueta = fechaLarga(s) + (fest[s] ? ", festivo: " + fest[s].nombre : "") + (v ? ", vacaciones " + BOLSAS[v.bolsa] + " " + ESTADOS[v.estado] : "");
+          const etiqueta = fechaLarga(s) + (fest[s] ? ", festivo: " + fest[s].nombre : "") + (v ? ", vacaciones " + nombreBolsa(v.bolsa) + " " + ESTADOS[v.estado] : "");
           html += '<button class="' + cls.join(" ") + '" type="button" data-d="' + s + '" aria-label="' + esc(etiqueta) + '"><span class="n">' + parse(s).getUTCDate() + "</span>" + (v && v.bolsa === "navidad" ? '<i class="star" aria-hidden="true">★</i>' : "") + (capasOtros.length ? marcasOtros(s) : "") + "</button>";
         }
         html += "</div>";
@@ -1646,7 +1717,7 @@
     const v = vVis ? D.vacaciones[s] : null;
     if (v) {
       const anioI = M.anioImputacion(s, v, D.config);
-      tags.push('<span class="tag ' + (v.bolsa === "navidad" ? "n" : "o") + '">' + (v.bolsa === "navidad" ? "★ Navidad" : "Ordinaria") + " · cuenta para " + anioI + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
+      tags.push('<span class="tag ' + ({ ord: "o", nav: "n", ext: "x" }[claseBolsa(v.bolsa)]) + '">' + esc(nombreBolsa(v.bolsa)) + (v.bolsa === "comp" ? "" : " · cuenta para " + anioI) + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
     } else if (M.esLaborable(s)) tags.push('<span class="tag">Laborable</span>');
     const pin = UI.tool === "ver" && !esMovil()
       ? (UI.fijado
@@ -1715,7 +1786,9 @@
     const desde = o.desde || (p && p.inicio) || siguienteLaborable(addDays(todayStr(), 1));
     $("fDesde").value = desde;
     $("fHasta").value = o.hasta || (p && p.fin) || desde;
+    pintarOpcionesBolsa();
     $("fBolsa").value = o.bolsa || (p ? p.bolsa : "auto");
+    if (!$("fBolsa").value) $("fBolsa").value = "auto";
     $("fEstado").value = o.estado || (p ? p.estado : UI.estadoDefecto);
     $("fNota").value = p ? ST.datos.notas[p.inicio] || "" : "";
     $("fBorrar").classList.add("hidden");
@@ -1726,6 +1799,16 @@
     document.body.classList.add("modal-open");
     actualizarPreview();
     if (!esMovil()) setTimeout(() => $("fDesde").focus(), 50);
+  }
+  function pintarOpcionesBolsa() {
+    const c = ST.datos.config;
+    const conNav = c.cupoNavidad > 0 || Object.values(ST.datos.vacaciones).some((v) => v.bolsa === "navidad");
+    let h = '<option value="auto">' + (conNav ? "Automática: primero ordinaria y, si se agota, Navidad" : "Automática (ordinaria)") + "</option>" +
+      '<option value="ordinaria">Ordinaria' + (conNav ? " (STD)" : "") + "</option>" +
+      (conNav ? '<option value="navidad">Navidad (Special)</option>' : "");
+    for (const e of c.extras || []) h += '<option value="' + esc(e.id) + '">' + esc(e.nombre) + "</option>";
+    if (c.compensacion) h += '<option value="comp">Día de compensación</option>';
+    $("fBolsa").innerHTML = h;
   }
   function cerrarFormulario() {
     $("modal").classList.add("hidden");
@@ -1758,8 +1841,10 @@
       const a = rep.asign[d];
       if (a) r.dias.push({ d, bolsa: a.bolsa, anio: a.anio, previo: base.vacaciones[d] || null });
     }
+    const ex = (ST.datos.config.extras || []).find((e) => e.id === modo);
+    if (ex && ex.solo.length) r.extraSolo = "solo " + ex.solo.map((m) => m.slice(3) + "/" + m.slice(0, 2)).join(" o ");
     if (!r.dias.length) {
-      r.errores.push(r.fuera.length ? "Ningún día del rango cae dentro de la ventana de Navidad." : "En ese rango no hay días laborables: no gastas vacaciones.");
+      r.errores.push(r.fuera.length ? (r.extraSolo ? "Ningún día del rango vale para «" + ex.nombre + "» (" + r.extraSolo + ")." : "Ningún día del rango cae dentro de la ventana de Navidad.") : "En ese rango no hay días laborables: no gastas vacaciones.");
     }
     r.ok = r.dias.length > 0;
     return r;
@@ -1777,7 +1862,7 @@
     const hoy = todayStr();
     const grupos = {};
     for (const x of r.dias) {
-      const k = (x.bolsa === "navidad" ? "★ Navidad " : "Ordinaria ") + x.anio;
+      const k = nombreBolsa(x.bolsa) + (x.bolsa === "comp" ? "" : " " + x.anio);
       grupos[k] = (grupos[k] || 0) + 1;
     }
     let html = '<div class="big">' + plural(r.dias.length, "día de vacaciones", "días de vacaciones") + "</div>";
@@ -1802,8 +1887,8 @@
       const usados = r.antes[k] - r.libres[k];
       if (!usados) continue;
       const queda = r.libres[k];
-      const nombre = bolsa === "navidad" ? "Navidad" : "Ordinaria";
-      li.push(nombre + " " + anio + ": tenías " + r.antes[k] + (r.antes[k] === 1 ? " libre" : " libres") + " y te " + (queda === 1 ? "quedará " : "quedarán ") + '<span class="' + (queda < 0 ? "bad" : "ok") + '">' + queda + "</span>" + (queda < 0 ? " (te pasas del cupo)" : "") + ".");
+      const nombre = nombreBolsa(bolsa);
+      li.push(nombre + (bolsa === "comp" ? "" : " " + anio) + ": tenías " + r.antes[k] + (r.antes[k] === 1 ? " libre" : " libres") + " y te " + (queda === 1 ? "quedará " : "quedarán ") + '<span class="' + (queda < 0 ? "bad" : "ok") + '">' + queda + "</span>" + (queda < 0 ? " (te pasas del cupo)" : "") + ".");
     }
     const aniosNav = Array.from(new Set(r.dias.filter((x) => x.bolsa === "navidad").map((x) => x.anio)));
     for (const anio of aniosNav) {
@@ -1811,7 +1896,7 @@
       const libresOrd = ko in r.libres ? r.libres[ko] : ST.motor.saldo(anio, r.base, hoy).ordinaria.disponibles;
       if (libresOrd > 0) li.push('<span class="warn">Norma de RR. HH.: los días de Navidad van después de los ordinarios, y te ' + (libresOrd === 1 ? "queda 1 ordinario" : "quedan " + libresOrd + " ordinarios") + " de " + anio + ".</span>");
     }
-    if (r.fuera.length) li.push('<span class="warn">' + plural(r.fuera.length, "día queda", "días quedan") + " fuera de la ventana de Navidad y no se añade" + (r.fuera.length === 1 ? "" : "n") + ".</span>");
+    if (r.fuera.length) li.push('<span class="warn">' + plural(r.fuera.length, "día queda", "días quedan") + (r.extraSolo ? " fuera de las fechas válidas (" + r.extraSolo + ")" : " fuera de la ventana de Navidad") + " y no se añade" + (r.fuera.length === 1 ? "" : "n") + ".</span>");
     const previos = r.dias.filter((x) => x.previo).length;
     if (previos && !FORM.original) li.push(plural(previos, "día ya estaba marcado y se actualizará", "días ya estaban marcados y se actualizarán") + ".");
     const pasados = r.dias.filter((x) => x.d <= hoy).length;
@@ -1917,7 +2002,7 @@
     const out = [];
     for (const anio of Array.from(anios).sort()) {
       if (soloAnio != null && anio !== soloAnio) continue;
-      const lista = ST.motor.periodos(anio, ST.datos).filter((p) => p.estado === "plan" && p.fin >= hoy);
+      const lista = ST.motor.periodos(anio, ST.datos).filter((p) => p.estado === "plan" && p.fin >= hoy && (p.bolsa === "ordinaria" || p.bolsa === "navidad"));
       lista.sort((a, b) => (a.bolsa === b.bolsa ? (a.inicio < b.inicio ? -1 : 1) : a.bolsa === "ordinaria" ? -1 : 1));
       const s = ST.motor.saldo(anio, ST.datos, hoy);
       // «Vacation days left» del portal: cupo menos lo aprobado y lo pedido
@@ -2033,11 +2118,11 @@
       if (sem) meta.push('<span class="' + sem.cls + '">' + sem.texto + "</span>");
       if (cole) meta.push(plural(cole, "día sin cole", "días sin cole"));
       const nota = ST.datos.notas[p.inicio] || "";
-      return '<div class="periodo ' + (p.bolsa === "navidad" ? "nav" : "ord") + '">' +
+      return '<div class="periodo ' + claseBolsa(p.bolsa) + '">' +
         '<span class="stripe"></span>' +
         '<div class="periodo-main"><b>' + rangoTexto(p.inicio, p.fin) + "</b> " +
         '<span class="badge ' + (pasado ? "gastado" : p.estado) + '">' + (pasado ? "Disfrutado" : ESTADOS[p.estado]) + "</span>" +
-        '<div class="periodo-meta">' + (p.bolsa === "navidad" ? "★ Navidad " : "Ordinaria ") + p.anio + " · " + meta.join(" · ") + "</div></div>" +
+        '<div class="periodo-meta">' + esc(nombreBolsa(p.bolsa)) + (p.bolsa === "comp" ? "" : " " + p.anio) + " · " + meta.join(" · ") + "</div></div>" +
         '<div class="periodo-actions">' +
         '<select data-estado="' + i + '" aria-label="Estado en RR. HH.">' +
         Object.keys(ESTADOS).map((k) => '<option value="' + k + '"' + (k === p.estado ? " selected" : "") + ">" + ESTADOS[k] + "</option>").join("") +
@@ -2120,8 +2205,9 @@
     }
     const maxVac = Math.max(1, ...filas.map((r) => r.vac));
     const s = ST.motor.saldo(anio, ST.datos, todayStr());
-    const cupo = s.ordinaria.cupo + s.navidad.cupo;
-    const usados = s.ordinaria.asignados + s.navidad.asignados;
+    const bolsasAnio = Object.keys(s).filter((b) => b !== "noCuentan" && b !== "comp");
+    const cupo = bolsasAnio.reduce((n, b) => n + s[b].cupo, 0);
+    const usados = bolsasAnio.reduce((n, b) => n + s[b].asignados, 0);
     $("resumenTarjetas").innerHTML =
       '<div class="kpi"><b>' + tot.lab + "</b><span>días laborables</span></div>" +
       '<div class="kpi"><b>' + tot.fest + "</b><span>festivos entre semana</span></div>" +
@@ -2278,7 +2364,9 @@
 
   function renderAjustes() {
     renderUsuarios();
+    renderMisLectores();
     renderSigue();
+    renderExtras();
     const a = ST.ajustes;
     if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#view-ajustes")) {
       // No pisar lo que se está escribiendo
@@ -2430,7 +2518,7 @@
         "DTSTAMP:" + sello,
         "DTSTART;VALUE=DATE:" + p.inicio.replace(/-/g, ""),
         "DTEND;VALUE=DATE:" + addDays(p.fin, 1).replace(/-/g, ""),
-        "SUMMARY:" + escIcs("Vacaciones " + BOLSAS[p.bolsa] + " (" + ESTADOS[p.estado] + ")"),
+        "SUMMARY:" + escIcs("Vacaciones " + nombreBolsa(p.bolsa).replace("★ ", "") + " (" + ESTADOS[p.estado] + ")"),
         "DESCRIPTION:" + escIcs(plural(p.laborables, "día de vacaciones", "días de vacaciones") + (nota ? ". " + nota : "")),
         "TRANSP:TRANSPARENT",
         "END:VEVENT"
@@ -2777,6 +2865,140 @@
     };
   }
 
+
+  /* ------------------------------------------------------------------------
+     8c. Días adicionales (bolsas extra), cupos del año y compensación
+     ------------------------------------------------------------------------ */
+  function mdTexto(md) {
+    return md.slice(3) + "/" + md.slice(0, 2);
+  }
+  function renderExtras() {
+    const c = ST.datos.config;
+    const box = $("extrasBox");
+    if (box.contains(document.activeElement)) return;
+    let h = '<ul class="mini-list extras-list">';
+    for (const e of c.extras || []) {
+      h += '<li data-extra="' + esc(e.id) + '"><span><b>' + esc(e.nombre) + "</b> · " + plural(e.cupo, "día al año", "días al año") + (e.solo.length ? " · solo " + e.solo.map(mdTexto).join(" o ") : "") + '</span><button type="button" class="ghost-btn dark small danger" data-quitar-extra>Quitar</button></li>';
+    }
+    h += "</ul>";
+    h += '<details class="u-nueva"><summary>＋ Añadir días adicionales</summary>' +
+      '<div class="row-inputs"><label class="field">Nombre<input id="exNombre" type="text" placeholder="Por ejemplo, Puente"></label>' +
+      '<label class="field">Días al año<input id="exCupo" type="number" min="0" max="30" value="1"></label></div>' +
+      '<label class="field">Solo en estas fechas (día/mes, separadas por comas; vacío = cualquier día)<input id="exSolo" type="text" placeholder="24/12, 31/12"></label>' +
+      '<button id="exAnadir" type="button" class="primary-btn small">Añadir</button></details>';
+    h += '<label class="check" style="margin-top:8px"><input type="checkbox" id="compActiva"' + (c.compensacion ? " checked" : "") + "> Llevo días de compensación (horas en fin de semana y días extra)</label>";
+    if (c.compensacion) h += '<p class="hint">Cada jornada de 5 h o más da un día; las de menos se suman y cada 5 h acumuladas dan otro. <button type="button" class="link-btn" id="compDesdeAjustes">Apuntar horas o días</button></p>';
+    box.innerHTML = h;
+    box.querySelectorAll("[data-quitar-extra]").forEach((b) => (b.onclick = () => {
+      const id = b.closest("li").dataset.extra;
+      const e = c.extras.find((x) => x.id === id);
+      const usados = Object.values(ST.datos.vacaciones).filter((v) => v.bolsa === id).length;
+      if (!confirm("¿Quitar «" + e.nombre + "»?" + (usados ? " Tiene " + plural(usados, "día marcado", "días marcados") + ", que dejarán de contar." : ""))) return;
+      cambiar([{ k: "set", p: ["config", "extras"], v: c.extras.filter((x) => x.id !== id) }], "quita la bolsa " + e.nombre);
+    }));
+    $("exAnadir").onclick = () => {
+      const nombre = $("exNombre").value.trim();
+      const cupo = Math.max(0, Math.min(30, parseInt($("exCupo").value, 10) || 0));
+      if (!nombre) { toast("Ponle un nombre.", "warn"); return; }
+      const solo = [];
+      for (const t of $("exSolo").value.split(/[,;\s]+/).filter(Boolean)) {
+        const m = /^(\d{1,2})\/(\d{1,2})$/.exec(t);
+        if (!m) { toast("Escribe las fechas como día/mes, por ejemplo 24/12.", "warn"); return; }
+        solo.push(String(m[2]).padStart(2, "0") + "-" + String(m[1]).padStart(2, "0"));
+      }
+      let id = "x" + slug(nombre), i = 2;
+      while ((c.extras || []).some((x) => x.id === id)) id = "x" + slug(nombre) + i++;
+      cambiar([{ k: "set", p: ["config", "extras"], v: (c.extras || []).concat([{ id, nombre, cupo, solo }]) }], "añade la bolsa " + nombre);
+      toast("Añadido «" + nombre + "». Al añadir vacaciones, elígelo en «Bolsa».");
+    };
+    $("compActiva").onchange = (ev) => cambiar([{ k: "set", p: ["config", "compensacion"], v: ev.target.checked }], ev.target.checked ? "activa días de compensación" : "desactiva días de compensación");
+    if ($("compDesdeAjustes")) $("compDesdeAjustes").onclick = () => abrirCompensacion();
+
+    // Cupo de este año (para quien empieza a usar la app con días ya gastados)
+    const y = yearOf(todayStr());
+    const cb = $("cuposAnioBox");
+    if (cb.contains(document.activeElement)) return;
+    const cu = ST.motor.cupos(y, c);
+    const propios = (c.cuposPorAnio || {})[y] || {};
+    const filas = [["ordinaria", "Ordinarios"]];
+    if (c.cupoNavidad > 0) filas.push(["navidad", "Navidad"]);
+    for (const e of c.extras || []) filas.push([e.id, e.nombre]);
+    cb.innerHTML = '<p class="hint">Si en ' + y + ' gastaste días antes de apuntarlos aquí, pon el total que la app debe contar este año (lo normal: los que te quedan). Vacío = el de cada año.</p><div class="row-inputs wrap">' +
+      filas.map(([b, n]) => '<label class="field">' + esc(n) + " " + y + '<input type="number" min="0" max="60" data-cupo-anio="' + esc(b) + '" value="' + (Number.isFinite(propios[b]) ? propios[b] : "") + '" placeholder="' + cu[b] + '"></label>').join("") +
+      "</div>";
+    cb.querySelectorAll("[data-cupo-anio]").forEach((inp) => (inp.onchange = () => {
+      const b = inp.dataset.cupoAnio, v = inp.value === "" ? null : Math.max(0, parseInt(inp.value, 10) || 0);
+      cambiar([v === null ? { k: "del", p: ["config", "cuposPorAnio", String(y), b] } : { k: "set", p: ["config", "cuposPorAnio", String(y), b], v }], "cupo de " + y + " para " + b);
+    }));
+  }
+
+  function abrirCompensacion() {
+    $("compModal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    pintarCompensacion();
+  }
+  function cerrarCompensacion() {
+    $("compModal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+  }
+  function pintarCompensacion() {
+    const regs = (ST.datos.compensacion && ST.datos.compensacion.registros) || [];
+    const g = ST.motor.compensacionGanada(ST.datos);
+    const usados = Object.values(ST.datos.vacaciones).filter((v) => v.bolsa === "comp").length;
+    let h = '<div class="comp-resumen"><div><b>' + g.dias + "</b><span>ganados</span></div><div><b>" + usados + "</b><span>usados</span></div><div><b>" + (g.dias - usados) + "</b><span>te quedan</span></div>" +
+      (g.horasPendientes ? "<div><b>" + String(g.horasPendientes).replace(".", ",") + " h</b><span>acumuladas (5 h = 1 día)</span></div>" : "") + "</div>";
+    h += '<div class="row-inputs wrap"><label class="field">Fecha<input id="cmFecha" type="date" value="' + todayStr() + '"></label>' +
+      '<label class="field">Qué apuntas<select id="cmTipo"><option value="horas">Horas trabajadas ese día</option><option value="dias">Días extra (p. ej. por un deseo)</option></select></label>' +
+      '<label class="field">Cantidad<input id="cmCant" type="number" min="0.5" step="0.5" value="5" inputmode="decimal"></label></div>' +
+      '<label class="field">Nota (opcional)<input id="cmNota" type="text" placeholder="Por ejemplo, deseo de Lucía"></label>' +
+      '<button id="cmAnadir" type="button" class="primary-btn">Apuntar</button>';
+    h += regs.length ? '<ul class="mini-list comp-lista">' + regs.slice().sort((a, b) => (a.fecha < b.fecha ? 1 : -1)).map((r) =>
+      '<li data-id="' + esc(r.id) + '"><span>' + esc(fechaCorta(r.fecha, true)) + " · " + (Number.isFinite(r.dias) && r.dias > 0 ? plural(r.dias, "día extra", "días extra") : String(r.horas).replace(".", ",") + " h" + (r.horas >= 5 ? " (1 día)" : "")) + (r.nota ? " · " + esc(r.nota) : "") + '</span><button type="button" class="ghost-btn dark small danger" data-borrar-comp>Quitar</button></li>').join("") + "</ul>"
+      : '<p class="hint">Aún no has apuntado nada.</p>';
+    h += '<p class="hint">Para gastarlos, añade vacaciones y elige «Día de compensación» en «Bolsa».</p>';
+    $("compCuerpo").innerHTML = h;
+    $("cmTipo").onchange = () => { $("cmCant").value = $("cmTipo").value === "dias" ? 1 : 5; };
+    $("cmAnadir").onclick = () => {
+      const fecha = $("cmFecha").value, tipo = $("cmTipo").value;
+      const n = Number(String($("cmCant").value).replace(",", "."));
+      if (!fecha || !(n > 0)) { toast("Pon una fecha y una cantidad.", "warn"); return; }
+      const reg = { id: "c" + Date.now().toString(36), fecha };
+      if (tipo === "dias") reg.dias = n; else reg.horas = n;
+      const nota = $("cmNota").value.trim();
+      if (nota) reg.nota = nota;
+      cambiar([{ k: "set", p: ["compensacion", "registros"], v: regs.concat([reg]) }], "apunta compensación " + fecha);
+      pintarCompensacion();
+    };
+    $("compCuerpo").querySelectorAll("[data-borrar-comp]").forEach((b) => (b.onclick = () => {
+      const id = b.closest("li").dataset.id;
+      cambiar([{ k: "set", p: ["compensacion", "registros"], v: regs.filter((r) => r.id !== id) }], "quita un apunte de compensación");
+      pintarCompensacion();
+    }));
+  }
+
+  /* Lectores de mi casa (para quien no gestiona: p. ej. compartir su calendario de niños con su ex) */
+  function renderMisLectores() {
+    let card = $("misLectoresCard");
+    const visible = conectado() && ST.usuarios && !soyAdmin() && persona(yo());
+    if (!visible) { if (card) card.classList.add("hidden"); return; }
+    if (!card) {
+      card = document.createElement("section");
+      card.id = "misLectoresCard";
+      card.className = "card";
+      $("usuariosCard").after(card);
+    }
+    card.classList.remove("hidden");
+    const mios = (ST.usuarios.lectores || []).filter((l) => l.casa === yo() && l.activo !== false);
+    let h = '<h2 class="card-title">Compartir mi calendario de niños</h2><p class="hint">Quien tenga el enlace ve solo tus días con y sin niños, con festivos y cole. Nada de vacaciones.</p>';
+    h += mios.length ? mios.map((l) => '<div class="u-lector" data-lector="' + esc(l.id) + '"><div class="u-cab"><b>' + esc(l.nombre) + "</b></div>" + botonesEnlace(enlaceLector(l), "Calendario de los niños:") + "</div>").join("")
+      : '<p class="hint">Aún no hay nadie. Pide a quien gestiona la app que añada a la persona.</p>';
+    if (ESTADO_COMPARTIR.publicacion) h += '<p class="hint">' + esc(ESTADO_COMPARTIR.publicacion) + "</p>";
+    card.innerHTML = h;
+    card.querySelectorAll("[data-copiar-enlace]").forEach((b) => (b.onclick = async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copiarEnlace); toast("Enlace copiado."); } catch (e) { b.previousElementSibling.select(); toast("Selecciona el enlace y cópialo."); }
+    }));
+  }
+
   /* ------------------------------------------------------------------------
      9. Eventos
      ------------------------------------------------------------------------ */
@@ -3030,6 +3252,9 @@
       render();
     });
     $("copiarDeBtn").addEventListener("click", () => abrirCopiar());
+    $("compCerrar").addEventListener("click", cerrarCompensacion);
+    $("compModal").addEventListener("click", (e) => { if (e.target === $("compModal")) cerrarCompensacion(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("compModal").classList.contains("hidden")) cerrarCompensacion(); });
     $("copiarCerrar").addEventListener("click", cerrarCopiar);
     $("copiarModal").addEventListener("click", (e) => { if (e.target === $("copiarModal")) cerrarCopiar(); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("copiarModal").classList.contains("hidden")) cerrarCopiar(); });

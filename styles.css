@@ -694,3 +694,28 @@ body.sin-portal .portal-banner-slot, body.sin-portal #bolsasPortal { display: no
 .day-detail:has(.con-otros) { height: 92px; }
 .day-detail-info.con-otros b { display: inline-block; max-width: calc(100% - 120px); vertical-align: middle; }
 @media (max-width: 760px) { .day-detail:has(.con-otros) { height: 102px; } }
+
+/* ---------- Bolsas extra y compensación (ámbar) ---------- */
+:root { --ext: #b45309; --ext-soft: #fdecc8; }
+.bolsa.ext { background: var(--ext-soft); }
+.bolsa.mini { padding: 9px 11px; }
+.mini-fila { display: flex; gap: 6px; margin-top: 6px; }
+.mini-fila span { flex: 1; background: rgba(255,255,255,.85); border-radius: 8px; padding: 4px 8px; font-size: 12px; display: flex; justify-content: space-between; align-items: baseline; }
+.mini-fila b { font-size: 14px; }
+.mini-fila .neg b { color: var(--bad); }
+.comp-btn { margin-top: 7px; width: 100%; }
+.day.v-ext .n { background: var(--ext); color: #fff; font-weight: 700; }
+.day.v-ext.e-pendiente .n { background: repeating-linear-gradient(135deg, var(--ext) 0 5px, #e0a35a 5px 10px); }
+.day.v-ext.e-plan .n { background: var(--ext-soft); color: #7a3a06; outline: 2px dashed var(--ext); outline-offset: -2px; }
+.day.past.v-ext .n { opacity: .55; }
+body.vf-ninguna .day.v-ext .n { background: transparent !important; color: inherit !important; outline: none !important; }
+.day-detail .tag.x { background: var(--ext-soft); color: #7a3a06; }
+.periodo.ext .stripe { background: var(--ext); }
+.extras-list li span { flex: 1; }
+.row-inputs.wrap .field { flex: 1 1 130px; }
+.comp-resumen { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.comp-resumen div { flex: 1 1 90px; background: var(--ext-soft); border-radius: 10px; padding: 8px 10px; }
+.comp-resumen b { display: block; font-size: 20px; color: #7a3a06; }
+.comp-resumen span { font-size: 12px; color: #7a3a06; }
+.comp-lista { margin-top: 12px; }
+#extrasBox .link-btn { color: var(--ext); }
