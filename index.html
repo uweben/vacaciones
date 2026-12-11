@@ -229,7 +229,7 @@
             <label class="field">Ventana de Navidad desde (día/mes)<input id="cfgNavDesde" type="text" maxlength="5" inputmode="numeric" placeholder="20/12"></label>
             <label class="field">hasta (día/mes)<input id="cfgNavHasta" type="text" maxlength="5" inputmode="numeric" placeholder="07/01"></label>
           </div>
-          <label class="field">Los ordinarios se pueden disfrutar hasta el (día/mes del año siguiente)<input id="cfgProrroga" type="text" maxlength="5" inputmode="numeric" placeholder="06/01 · vacío = sin prórroga"></label>
+          <label class="field">Los ordinarios se pueden disfrutar hasta el (día/mes del año siguiente)<input id="cfgProrroga" type="text" maxlength="14" placeholder="06/01 o «Semana Santa» · vacío = sin prórroga"></label>
           <p class="hint">Los días de Navidad que caen en enero cuentan para el año anterior. Los ordinarios que sobran de un año se pueden usar a principios del siguiente hasta la fecha indicada (se piden antes del 31 de diciembre). El reparto automático gasta primero lo que caduca antes.</p>
           <button id="saveCuposBtn" class="primary-btn" type="button">Guardar</button>
           <h3 class="sub-title">Días adicionales</h3>
@@ -369,13 +369,13 @@
   </div>
 </div>
 
-<div id="compModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="compTitulo">
+<div id="pedirModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pedirTitulo">
   <div class="modal-card">
     <div class="modal-head">
-      <h2 id="compTitulo">Días de compensación</h2>
-      <button id="compCerrar" class="modal-x" type="button" aria-label="Cerrar">×</button>
+      <h2 id="pedirTitulo">Pedir vacaciones</h2>
+      <button id="pedirCerrar" class="modal-x" type="button" aria-label="Cerrar">×</button>
     </div>
-    <div class="modal-body" id="compCuerpo"></div>
+    <div class="modal-body" id="pedirCuerpo"></div>
   </div>
 </div>
 

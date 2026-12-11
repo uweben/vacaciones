@@ -719,3 +719,10 @@ body.vf-ninguna .day.v-ext .n { background: transparent !important; color: inher
 .comp-resumen span { font-size: 12px; color: #7a3a06; }
 .comp-lista { margin-top: 12px; }
 #extrasBox .link-btn { color: var(--ext); }
+.pedir-lista { list-style: none; padding: 0; margin: 0 0 10px; display: flex; flex-direction: column; gap: 4px; }
+.pedir-lista li { border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; font-size: 13px; }
+.copiable { border: 1px dashed var(--line-2); background: #f7f8fc; border-radius: 7px; padding: 2px 7px; font: inherit; font-weight: 600; cursor: pointer; }
+.copiable:hover { background: #eef2fc; }
+.paso.ext header { box-shadow: inset 4px 0 0 var(--ext); }
+#pedirTexto { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; resize: vertical; }
+.pedir-fin { margin-top: 12px; }

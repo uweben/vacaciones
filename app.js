@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.13.0";
+  const APP_VERSION = "1.14.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -92,12 +92,25 @@
       },
       custodia: { base: null, cambios: [], excepciones: {}, dias: {}, reglasEscolares: {}, sigue: "" },
       vacaciones: {},
-      notas: {},
-      compensacion: { registros: [] }
+      notas: {}
     };
   }
 
   /** Completa la estructura sin borrar nada de lo que ya existe. */
+  /** Domingo de Pascua (algoritmo gregoriano anónimo) como "MM-DD" */
+  function pascua(y) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+    return String(mes).padStart(2, "0") + "-" + String(dia).padStart(2, "0");
+  }
+  /** Último día (MM-DD del año dado) en que se pueden disfrutar los ordinarios del año anterior; "SS" = hasta el domingo de Pascua */
+  function finProrroga(anio, cfg) {
+    const p = cfg.prorrogaOrdinarios;
+    if (!p) return "";
+    return p === "SS" ? pascua(anio) : p;
+  }
   function normalizar(raw) {
     const d = datosVacios();
     if (!raw || typeof raw !== "object") return d;
@@ -109,7 +122,7 @@
       d.config.ventanaNavidad = { desde: c.ventanaNavidad.desde, hasta: c.ventanaNavidad.hasta };
     }
     d.config.cuposPorAnio = c.cuposPorAnio && typeof c.cuposPorAnio === "object" ? c.cuposPorAnio : {};
-    if (typeof c.prorrogaOrdinarios === "string" && /^\d\d-\d\d$/.test(c.prorrogaOrdinarios)) d.config.prorrogaOrdinarios = c.prorrogaOrdinarios;
+    if (typeof c.prorrogaOrdinarios === "string" && (/^\d\d-\d\d$/.test(c.prorrogaOrdinarios) || c.prorrogaOrdinarios === "SS")) d.config.prorrogaOrdinarios = c.prorrogaOrdinarios;
     if (c.prorrogaOrdinarios === "") d.config.prorrogaOrdinarios = "";
     const cu = raw.custodia || {};
     d.custodia.base = cu.base && cu.base.lunes ? { lunes: mondayOf(cu.base.lunes), sinNinos: !!cu.base.sinNinos } : null;
@@ -124,10 +137,9 @@
       solo: Array.isArray(e.solo) ? e.solo.filter((m) => /^\d\d-\d\d$/.test(m)) : []
     })) : [];
     d.config.compensacion = !!c.compensacion;
+    if (c.solicitud && typeof c.solicitud === "object") d.config.solicitud = { correo: String(c.solicitud.correo || ""), sesame: !!c.solicitud.sesame };
     d.vacaciones = raw.vacaciones && typeof raw.vacaciones === "object" ? raw.vacaciones : {};
     d.notas = raw.notas && typeof raw.notas === "object" ? raw.notas : {};
-    const co = raw.compensacion || {};
-    d.compensacion = { registros: Array.isArray(co.registros) ? co.registros.filter((r) => r && /^\d{4}-\d\d-\d\d$/.test(r.fecha)) : [] };
     return d;
   }
 
@@ -317,7 +329,7 @@
     }
     /** Año anterior cuyos ordinarios aún se pueden disfrutar este día (prórroga de enero), o null */
     function anioProrroga(s, cfg) {
-      const p = cfg.prorrogaOrdinarios;
+      const p = finProrroga(yearOf(s), cfg);
       if (!p) return null;
       return s.slice(5) <= p ? yearOf(s) - 1 : null;
     }
@@ -416,10 +428,10 @@
       const vacia = (cupo) => ({ cupo, asignados: 0, disfrutados: 0, proximos: 0, disponibles: cupo, plan: 0, pendiente: 0, aprobado: 0, aprobados: 0, pedidos: 0, porPedir: 0, pasadosSinPedir: 0 });
       const r = { ordinaria: vacia(cu.ordinaria), navidad: vacia(cu.navidad), noCuentan: [] };
       for (const e of datos.config.extras || []) r[e.id] = vacia(cu[e.id]);
-      // Compensación: no va por años; es una cuenta corriente (ganados menos usados)
-      if (datos.config.compensacion) r.comp = vacia(compensacionGanada(datos).dias);
+      // Compensación: sin cupo ni caducidad; solo se cuentan los días marcados así
+      if (datos.config.compensacion) r.comp = vacia(0);
       for (const [s, v] of Object.entries(datos.vacaciones)) {
-        if (v.bolsa !== "comp" && anioImputacion(s, v, datos.config) !== anio) continue;
+        if (anioImputacion(s, v, datos.config) !== anio) continue;
         const b = r[v.bolsa];
         if (!b) continue;
         if (!esLaborable(s)) { r.noCuentan.push(s); continue; }
@@ -435,25 +447,9 @@
           else b.porPedir++;
         }
       }
-      for (const b of Object.keys(r)) if (b !== "noCuentan") r[b].disponibles = r[b].cupo - r[b].asignados;
+      for (const b of Object.keys(r)) if (b !== "noCuentan") r[b].disponibles = b === "comp" ? 0 : r[b].cupo - r[b].asignados;
       return r;
     }
-    /**
-     * Días de compensación ganados: un día por cada jornada de 5 h o más; las de menos de 5 h
-     * se van sumando y cada 5 h acumuladas dan otro día. Además, días sueltos (p. ej. por un deseo cumplido).
-     */
-    function compensacionGanada(datos) {
-      let dias = 0, horasSueltas = 0;
-      for (const r of (datos.compensacion && datos.compensacion.registros) || []) {
-        if (Number.isFinite(r.dias) && r.dias > 0) { dias += r.dias; continue; }
-        const h = Number(r.horas) || 0;
-        if (h >= 5) dias += 1;
-        else if (h > 0) horasSueltas += h;
-      }
-      const deHoras = Math.floor(horasSueltas / 5 + 1e-9);
-      return { dias: dias + deHoras, horasPendientes: Math.round((horasSueltas - deHoras * 5) * 100) / 100 };
-    }
-
     function avisos(anio, datos, hoy) {
       const s = saldo(anio, datos, hoy);
       const out = [];
@@ -466,8 +462,9 @@
         out.push({ nivel: "warn", texto: (o.disponibles === 1 ? "Te queda " : "Te quedan ") + plural(o.disponibles, "día ordinario", "días ordinarios") + " sin asignar. RR. HH. exige pedirlos antes del 31 de diciembre (faltan " + plural(quedan, "día", "días") + ")." });
       }
       if (anio < anioActual && o.disponibles > 0) {
-        const limite = datos.config.prorrogaOrdinarios ? (anio + 1) + "-" + datos.config.prorrogaOrdinarios : null;
-        if (limite && hoy <= limite) out.push({ nivel: "warn", texto: "Aún puedes disfrutar " + plural(o.disponibles, "día ordinario", "días ordinarios") + " de " + anio + " hasta el " + fmtMD(datos.config.prorrogaOrdinarios) + "." });
+        const fp = finProrroga(anio + 1, datos.config);
+        const limite = fp ? (anio + 1) + "-" + fp : null;
+        if (limite && hoy <= limite) out.push({ nivel: "warn", texto: "Aún puedes disfrutar " + plural(o.disponibles, "día ordinario", "días ordinarios") + " de " + anio + " hasta el " + fmtMD(fp) + (datos.config.prorrogaOrdinarios === "SS" ? " (Semana Santa)" : "") + "." });
         else out.push({ nivel: "info", texto: "En " + anio + " quedaron " + plural(o.disponibles, "día ordinario", "días ordinarios") + " sin usar." });
       }
       if (o.porPedir + n.porPedir > 0) {
@@ -496,7 +493,6 @@
         if (x.disponibles < 0) out.push({ nivel: "bad", texto: "Te has pasado " + plural(-x.disponibles, "día", "días") + " en «" + e.nombre + "» de " + anio + "." });
         else if (anio === anioActual && x.disponibles > 0) out.push({ nivel: "warn", texto: "Aún no has usado " + (x.disponibles === 1 ? "1 día" : x.disponibles + " días") + " de «" + e.nombre + "» de " + anio + "." });
       }
-      if (s.comp && s.comp.disponibles < 0) out.push({ nivel: "bad", texto: "Has usado " + plural(-s.comp.disponibles, "día", "días") + " de compensación más de los que tienes ganados." });
       return out;
     }
 
@@ -580,7 +576,7 @@
       return out;
     }
 
-    return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, estadoDia, reglaVacaciones, periodoEscolar, aCubrir, VENTANAS, anioNavidad, anioProrroga, repartir, cupos, anioImputacion, saldo, compensacionGanada, avisos, periodos, puentes };
+    return { esFestivo, esLaborable, escolarPrincipal, esHitoEscolar, sinCole, semana, reglaSemana, estadoDia, reglaVacaciones, periodoEscolar, aCubrir, VENTANAS, anioNavidad, anioProrroga, repartir, cupos, anioImputacion, saldo, avisos, periodos, puentes };
   }
 
   /** "12-20" → "20/12" (formato español para los campos de Ajustes) */
@@ -1427,7 +1423,7 @@
     const c = UI.capas;
     const clases = ["v-" + UI.vista, "vf-" + c.vac];
     for (const k of ["ninos", "escolar", "festivos", "cubrir", "resumen"]) if (!c[k]) clases.push("sin-" + k);
-    const modalAbierto = ["modal", "ninosModal", "portalModal", "copiarModal", "compModal"].some((id) => !$(id).classList.contains("hidden"));
+    const modalAbierto = ["modal", "ninosModal", "portalModal", "copiarModal", "pedirModal"].some((id) => !$(id).classList.contains("hidden"));
     if (modalAbierto) clases.push("modal-open");
     document.body.className = clases.join(" ");
     $("capaVac").value = c.vac;
@@ -1436,6 +1432,7 @@
     renderCompartido();
     renderBolsas();
     renderBannersPortal();
+    renderBotonPedir();
     renderAvisos();
     renderHerramientas();
     if (UI.vista === "calendario") renderCalendario();
@@ -1475,7 +1472,7 @@
     const hoy = todayStr();
     const y = yearOf(hoy);
     const cfg = ST.datos.config;
-    const fin = [cfg.ventanaNavidad.hasta, cfg.prorrogaOrdinarios || "01-01"].sort().pop();
+    const fin = [cfg.ventanaNavidad.hasta, finProrroga(y, cfg) || "01-01"].sort().pop();
     if (hoy.slice(5) <= fin) {
       const s = ST.motor.saldo(y - 1, ST.datos, hoy);
       if (s.ordinaria.disponibles > 0 || s.navidad.disponibles > 0 || s.ordinaria.porPedir + s.navidad.porPedir > 0) return y - 1;
@@ -1535,14 +1532,12 @@
       if (!s[e.id].cupo && !s[e.id].asignados) continue;
       html += mini(e.nombre, e.solo.length ? "solo " + e.solo.map((m) => m.slice(3) + "/" + m.slice(0, 2)).join(" o ") : plural(s[e.id].cupo, "día en " + anioB, "días en " + anioB), s[e.id]);
     }
-    if (cfg.compensacion && s.comp) {
-      const g = ST.motor.compensacionGanada(ST.datos);
-      html += mini("Compensación", "ganados " + g.dias + (g.horasPendientes ? " · " + String(g.horasPendientes).replace(".", ",") + " h acumuladas" : ""), s.comp,
-        '<button type="button" class="ghost-btn dark small comp-btn" id="compApuntar">Apuntar horas o días…</button>');
+    if (cfg.compensacion && s.comp && s.comp.asignados) {
+      const c = s.comp;
+      html += '<div class="bolsa ext mini"><div class="bolsa-head"><span class="bolsa-name">Compensación</span><span class="bolsa-sub">' + anioB + '</span></div>' +
+        '<div class="mini-fila"><span>Usados <b>' + (c.disfrutados + c.aprobados + c.pedidos) + "</b></span><span>Por pedir <b>" + c.porPedir + "</b></span></div></div>";
     }
     $("bolsas").innerHTML = html;
-    const ca = $("compApuntar");
-    if (ca) ca.onclick = () => abrirCompensacion();
   }
 
   function avisosOficiales() {
@@ -2367,6 +2362,7 @@
     renderMisLectores();
     renderSigue();
     renderExtras();
+    renderSolicitudAjustes();
     const a = ST.ajustes;
     if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#view-ajustes")) {
       // No pisar lo que se está escribiendo
@@ -2379,7 +2375,7 @@
       $("cfgCupoNav").value = c.cupoNavidad;
       $("cfgNavDesde").value = aDiaMes(c.ventanaNavidad.desde);
       $("cfgNavHasta").value = aDiaMes(c.ventanaNavidad.hasta);
-      $("cfgProrroga").value = aDiaMes(c.prorrogaOrdinarios || "");
+      $("cfgProrroga").value = c.prorrogaOrdinarios === "SS" ? "Semana Santa" : aDiaMes(c.prorrogaOrdinarios || "");
     }
     $("connInfo").innerHTML = esc(conectado()
       ? "Conectado a " + a.owner + "/" + a.repo + " (" + a.path + ")." + describirPendientes()
@@ -2886,8 +2882,7 @@
       '<label class="field">Días al año<input id="exCupo" type="number" min="0" max="30" value="1"></label></div>' +
       '<label class="field">Solo en estas fechas (día/mes, separadas por comas; vacío = cualquier día)<input id="exSolo" type="text" placeholder="24/12, 31/12"></label>' +
       '<button id="exAnadir" type="button" class="primary-btn small">Añadir</button></details>';
-    h += '<label class="check" style="margin-top:8px"><input type="checkbox" id="compActiva"' + (c.compensacion ? " checked" : "") + "> Llevo días de compensación (horas en fin de semana y días extra)</label>";
-    if (c.compensacion) h += '<p class="hint">Cada jornada de 5 h o más da un día; las de menos se suman y cada 5 h acumuladas dan otro. <button type="button" class="link-btn" id="compDesdeAjustes">Apuntar horas o días</button></p>';
+    h += '<label class="check" style="margin-top:8px"><input type="checkbox" id="compActiva"' + (c.compensacion ? " checked" : "") + "> Uso días de compensación (al añadir vacaciones, se elige «Día de compensación» y no gasta de ninguna bolsa)</label>";
     box.innerHTML = h;
     box.querySelectorAll("[data-quitar-extra]").forEach((b) => (b.onclick = () => {
       const id = b.closest("li").dataset.extra;
@@ -2912,7 +2907,6 @@
       toast("Añadido «" + nombre + "». Al añadir vacaciones, elígelo en «Bolsa».");
     };
     $("compActiva").onchange = (ev) => cambiar([{ k: "set", p: ["config", "compensacion"], v: ev.target.checked }], ev.target.checked ? "activa días de compensación" : "desactiva días de compensación");
-    if ($("compDesdeAjustes")) $("compDesdeAjustes").onclick = () => abrirCompensacion();
 
     // Cupo de este año (para quien empieza a usar la app con días ya gastados)
     const y = yearOf(todayStr());
@@ -2929,50 +2923,6 @@
     cb.querySelectorAll("[data-cupo-anio]").forEach((inp) => (inp.onchange = () => {
       const b = inp.dataset.cupoAnio, v = inp.value === "" ? null : Math.max(0, parseInt(inp.value, 10) || 0);
       cambiar([v === null ? { k: "del", p: ["config", "cuposPorAnio", String(y), b] } : { k: "set", p: ["config", "cuposPorAnio", String(y), b], v }], "cupo de " + y + " para " + b);
-    }));
-  }
-
-  function abrirCompensacion() {
-    $("compModal").classList.remove("hidden");
-    document.body.classList.add("modal-open");
-    pintarCompensacion();
-  }
-  function cerrarCompensacion() {
-    $("compModal").classList.add("hidden");
-    document.body.classList.remove("modal-open");
-  }
-  function pintarCompensacion() {
-    const regs = (ST.datos.compensacion && ST.datos.compensacion.registros) || [];
-    const g = ST.motor.compensacionGanada(ST.datos);
-    const usados = Object.values(ST.datos.vacaciones).filter((v) => v.bolsa === "comp").length;
-    let h = '<div class="comp-resumen"><div><b>' + g.dias + "</b><span>ganados</span></div><div><b>" + usados + "</b><span>usados</span></div><div><b>" + (g.dias - usados) + "</b><span>te quedan</span></div>" +
-      (g.horasPendientes ? "<div><b>" + String(g.horasPendientes).replace(".", ",") + " h</b><span>acumuladas (5 h = 1 día)</span></div>" : "") + "</div>";
-    h += '<div class="row-inputs wrap"><label class="field">Fecha<input id="cmFecha" type="date" value="' + todayStr() + '"></label>' +
-      '<label class="field">Qué apuntas<select id="cmTipo"><option value="horas">Horas trabajadas ese día</option><option value="dias">Días extra (p. ej. por un deseo)</option></select></label>' +
-      '<label class="field">Cantidad<input id="cmCant" type="number" min="0.5" step="0.5" value="5" inputmode="decimal"></label></div>' +
-      '<label class="field">Nota (opcional)<input id="cmNota" type="text" placeholder="Por ejemplo, deseo de Lucía"></label>' +
-      '<button id="cmAnadir" type="button" class="primary-btn">Apuntar</button>';
-    h += regs.length ? '<ul class="mini-list comp-lista">' + regs.slice().sort((a, b) => (a.fecha < b.fecha ? 1 : -1)).map((r) =>
-      '<li data-id="' + esc(r.id) + '"><span>' + esc(fechaCorta(r.fecha, true)) + " · " + (Number.isFinite(r.dias) && r.dias > 0 ? plural(r.dias, "día extra", "días extra") : String(r.horas).replace(".", ",") + " h" + (r.horas >= 5 ? " (1 día)" : "")) + (r.nota ? " · " + esc(r.nota) : "") + '</span><button type="button" class="ghost-btn dark small danger" data-borrar-comp>Quitar</button></li>').join("") + "</ul>"
-      : '<p class="hint">Aún no has apuntado nada.</p>';
-    h += '<p class="hint">Para gastarlos, añade vacaciones y elige «Día de compensación» en «Bolsa».</p>';
-    $("compCuerpo").innerHTML = h;
-    $("cmTipo").onchange = () => { $("cmCant").value = $("cmTipo").value === "dias" ? 1 : 5; };
-    $("cmAnadir").onclick = () => {
-      const fecha = $("cmFecha").value, tipo = $("cmTipo").value;
-      const n = Number(String($("cmCant").value).replace(",", "."));
-      if (!fecha || !(n > 0)) { toast("Pon una fecha y una cantidad.", "warn"); return; }
-      const reg = { id: "c" + Date.now().toString(36), fecha };
-      if (tipo === "dias") reg.dias = n; else reg.horas = n;
-      const nota = $("cmNota").value.trim();
-      if (nota) reg.nota = nota;
-      cambiar([{ k: "set", p: ["compensacion", "registros"], v: regs.concat([reg]) }], "apunta compensación " + fecha);
-      pintarCompensacion();
-    };
-    $("compCuerpo").querySelectorAll("[data-borrar-comp]").forEach((b) => (b.onclick = () => {
-      const id = b.closest("li").dataset.id;
-      cambiar([{ k: "set", p: ["compensacion", "registros"], v: regs.filter((r) => r.id !== id) }], "quita un apunte de compensación");
-      pintarCompensacion();
     }));
   }
 
@@ -2997,6 +2947,154 @@
     card.querySelectorAll("[data-copiar-enlace]").forEach((b) => (b.onclick = async () => {
       try { await navigator.clipboard.writeText(b.dataset.copiarEnlace); toast("Enlace copiado."); } catch (e) { b.previousElementSibling.select(); toast("Selecciona el enlace y cópialo."); }
     }));
+  }
+
+
+  /* ------------------------------------------------------------------------
+     8d. Pedir vacaciones por correo y Sesame (para quien no usa el portal de RR. HH.)
+     ------------------------------------------------------------------------ */
+  function diaMesTexto(d) {
+    const dt = parse(d);
+    return dt.getUTCDate() + " de " + MESES[dt.getUTCMonth()];
+  }
+  /** «el 24 de diciembre de 2026» · «del 21 al 24 de diciembre de 2026» · «del 28 de diciembre de 2026 al 4 de enero de 2027» */
+  function rangoFrase(a, b) {
+    const ya = yearOf(a), yb = yearOf(b);
+    if (a === b) return "el " + diaMesTexto(a) + " de " + ya;
+    if (ya !== yb) return "del " + diaMesTexto(a) + " de " + ya + " al " + diaMesTexto(b) + " de " + yb;
+    if (a.slice(5, 7) === b.slice(5, 7)) return "del " + parse(a).getUTCDate() + " al " + diaMesTexto(b) + " de " + yb;
+    return "del " + diaMesTexto(a) + " al " + diaMesTexto(b) + " de " + yb;
+  }
+  function fraseSolicitud(p) {
+    const cfg = ST.datos.config;
+    const r = rangoFrase(p.inicio, p.fin);
+    if (p.bolsa === "ordinaria" || p.bolsa === "navidad") return p.inicio === p.fin ? "Solicito vacaciones " + r + "." : "Solicito las vacaciones " + r + ".";
+    if (p.bolsa === "comp") return p.inicio === p.fin ? "Solicito el día de compensación " + r + "." : "Solicito los días de compensación " + r + ".";
+    const e = (cfg.extras || []).find((x) => x.id === p.bolsa);
+    if (e && e.solo.length && p.inicio === p.fin) return "Solicito " + r.replace(/^el /, "el ") + ".";
+    if (e && /^puente$/i.test(e.nombre.trim())) return (p.inicio === p.fin ? "Solicito el día de puente " : "Solicito el puente ") + r + ".";
+    return "Solicito «" + (e ? e.nombre : p.bolsa) + "» " + r + ".";
+  }
+  /** Periodos previstos (por pedir) desde hoy, de cualquier bolsa, en orden */
+  function periodosPorPedir() {
+    const hoy = todayStr(), y = yearOf(hoy), vistos = new Set(), out = [];
+    for (const a of [y - 1, y, y + 1, y + 2]) {
+      for (const p of ST.motor.periodos(a, ST.datos)) {
+        const k = p.inicio + "|" + p.bolsa;
+        if (p.estado !== "plan" || p.fin < hoy || vistos.has(k)) continue;
+        vistos.add(k);
+        out.push(p);
+      }
+    }
+    return out.sort((a, b) => (a.inicio < b.inicio ? -1 : 1));
+  }
+  const PEDIR = { pest: "correo", quitados: new Set() };
+  function renderBotonPedir() {
+    const sol = ST.datos.config.solicitud;
+    let b = $("bolsasPedir");
+    if (!sol) { if (b) b.remove(); return; }
+    if (!b) {
+      b = document.createElement("button");
+      b.id = "bolsasPedir";
+      b.type = "button";
+      b.className = "portal-btn";
+      $("bolsasPortal").after(b);
+      b.onclick = abrirPedir;
+    }
+    const n = periodosPorPedir().length;
+    b.classList.toggle("hidden", !n);
+    b.textContent = "Pedir: " + plural(n, "periodo por pedir", "periodos por pedir") + " (correo y Sesame) →";
+  }
+  function abrirPedir() {
+    PEDIR.quitados = new Set();
+    $("pedirModal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    pintarPedir();
+  }
+  function cerrarPedir() {
+    $("pedirModal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+  }
+  function pintarPedir() {
+    const sol = ST.datos.config.solicitud || {};
+    const todos = periodosPorPedir();
+    const elegidos = todos.filter((p) => !PEDIR.quitados.has(p.inicio + "|" + p.bolsa));
+    let h = "";
+    if (!todos.length) {
+      $("pedirCuerpo").innerHTML = '<p class="hint">No tienes vacaciones previstas por pedir.</p>';
+      return;
+    }
+    h += '<p class="hint">Elige qué periodos pides ahora:</p><ul class="pedir-lista">' + todos.map((p) => {
+      const k = p.inicio + "|" + p.bolsa;
+      return '<li><label class="check"><input type="checkbox" data-k="' + esc(k) + '"' + (PEDIR.quitados.has(k) ? "" : " checked") + "> <span><b>" + esc(rangoTexto(p.inicio, p.fin)) + "</b> · " + esc(nombreBolsa(p.bolsa)) + " · " + plural(p.laborables, "día", "días") + "</span></label></li>";
+    }).join("") + "</ul>";
+    h += '<div class="copiar-seg"><button type="button" data-pp="correo" aria-pressed="' + (PEDIR.pest === "correo") + '">1. Correo</button>' +
+      (sol.sesame ? '<button type="button" data-pp="sesame" aria-pressed="' + (PEDIR.pest === "sesame") + '">2. Sesame</button>' : "") + "</div>";
+    if (PEDIR.pest === "correo" || !sol.sesame) {
+      const texto = elegidos.map(fraseSolicitud).join("\n");
+      const asunto = "Solicitud de vacaciones";
+      h += '<label class="field">Texto del correo' + (sol.correo ? " para " + esc(sol.correo) : "") + '<textarea id="pedirTexto" rows="' + Math.max(3, elegidos.length + 1) + '">' + esc(texto) + "</textarea></label>" +
+        '<div class="row-btns"><button type="button" class="primary-btn small" id="pedirCopiar">Copiar texto</button>' +
+        '<a class="ghost-btn dark small" id="pedirMail" href="mailto:' + encodeURIComponent(sol.correo || "") + "?subject=" + encodeURIComponent(asunto) + "&body=" + encodeURIComponent(texto) + '">Abrir en el correo</a></div>' +
+        '<p class="hint">Si tu responsable lleva un hilo de correo para tus vacaciones, copia el texto y contesta en ese hilo.</p>';
+    } else {
+      const ord = elegidos.filter((p) => p.bolsa === "ordinaria");
+      const resto = elegidos.filter((p) => p.bolsa !== "ordinaria");
+      h += '<p class="hint">En Sesame solo se piden los días ordinarios. Antes, avisa por correo (pestaña 1).</p>';
+      h += ord.length ? ord.map((p, i) =>
+        '<article class="paso ext"><header><b>Solicitud ' + (i + 1) + " de " + ord.length + "</b><span>" + plural(p.laborables, "día", "días") + "</span></header><ol>" +
+        "<li>En Sesame: <b>Mis ausencias</b> → botón <b>＋ Solicitar</b> (arriba a la derecha).</li>" +
+        "<li><b>Tipo:</b> Vacaciones.</li>" +
+        '<li><b>Fecha de inicio y de fin:</b> ' + copiable(fechaPortal(p.inicio)) + " → " + copiable(fechaPortal(p.fin)) + " (en el calendario que se abre, pulsa el primer día y después el último).</li>" +
+        "<li><b>Comentario</b> (opcional): " + copiable(fraseSolicitud(p)) + "</li>" +
+        "<li>Pulsa <b>Solicitar</b>. Comprueba en el resumen de la derecha que las fechas son esas.</li></ol></article>").join("")
+        : '<p class="hint">No hay días ordinarios en lo que has elegido.</p>';
+      if (resto.length) h += '<p class="hint">' + resto.map((p) => esc(nombreBolsa(p.bolsa)) + " (" + esc(rangoTexto(p.inicio, p.fin)) + ")").join(", ") + ": solo por correo.</p>";
+    }
+    h += '<div class="row-btns pedir-fin"><button type="button" class="primary-btn" id="pedirMarcar"' + (elegidos.length ? "" : " disabled") + ">Ya los he pedido: marcarlos como pedidos</button></div>";
+    $("pedirCuerpo").innerHTML = h;
+    $("pedirCuerpo").querySelectorAll("[data-k]").forEach((cb) => (cb.onchange = () => {
+      if (cb.checked) PEDIR.quitados.delete(cb.dataset.k); else PEDIR.quitados.add(cb.dataset.k);
+      pintarPedir();
+    }));
+    $("pedirCuerpo").querySelectorAll("[data-pp]").forEach((b) => (b.onclick = () => { PEDIR.pest = b.dataset.pp; pintarPedir(); }));
+    $("pedirCuerpo").querySelectorAll("[data-copiar]").forEach((b) => (b.onclick = () => copiarTexto(b.dataset.copiar)));
+    if ($("pedirCopiar")) $("pedirCopiar").onclick = () => copiarTexto($("pedirTexto").value);
+    if ($("pedirTexto")) $("pedirTexto").oninput = () => {
+      const m = $("pedirMail");
+      m.href = "mailto:" + encodeURIComponent(sol.correo || "") + "?subject=" + encodeURIComponent("Solicitud de vacaciones") + "&body=" + encodeURIComponent($("pedirTexto").value);
+    };
+    $("pedirMarcar").onclick = () => {
+      const ops = [];
+      for (const p of elegidos) for (const d of p.fechas) ops.push({ k: "set", p: ["vacaciones", d, "estado"], v: "pendiente" });
+      cambiar(ops, "marca como pedidas " + elegidos.length + " solicitudes");
+      toast(plural(elegidos.length, "periodo marcado", "periodos marcados") + " como pedido. Cuando te los aprueben, cámbialos a «Aprobado» en Periodos.");
+      cerrarPedir();
+    };
+  }
+  function copiable(t) {
+    return '<button type="button" class="copiable" data-copiar="' + esc(t) + '" title="Copiar">' + esc(t) + " ⧉</button>";
+  }
+  async function copiarTexto(t) {
+    try { await navigator.clipboard.writeText(t); toast("Copiado."); } catch (e) { toast("No he podido copiar; selecciónalo a mano.", "warn"); }
+  }
+  /** Ajustes: cómo se piden las vacaciones (correo del responsable y Sesame) */
+  function renderSolicitudAjustes() {
+    let box = $("solicitudBox");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "solicitudBox";
+      $("cuposAnioBox").after(box);
+    }
+    if (box.contains(document.activeElement)) return;
+    const sol = ST.datos.config.solicitud || null;
+    box.innerHTML = '<h3 class="sub-title">Cómo pides las vacaciones</h3>' +
+      '<label class="check"><input type="checkbox" id="solActiva"' + (sol ? " checked" : "") + "> Por correo a mi responsable (y Sesame)</label>" +
+      (sol ? '<label class="field">Correo de tu responsable<input id="solCorreo" type="email" value="' + esc(sol.correo || "") + '" placeholder="nombre@empresa.org"></label>' +
+        '<label class="check"><input type="checkbox" id="solSesame"' + (sol.sesame ? " checked" : "") + "> Los días ordinarios se piden además en Sesame</label>" : "");
+    $("solActiva").onchange = (e) => cambiar([e.target.checked ? { k: "set", p: ["config", "solicitud"], v: { correo: "", sesame: true } } : { k: "del", p: ["config", "solicitud"] }], "cómo se piden las vacaciones");
+    if ($("solCorreo")) $("solCorreo").onchange = (e) => cambiar([{ k: "set", p: ["config", "solicitud", "correo"], v: e.target.value.trim() }], "correo del responsable");
+    if ($("solSesame")) $("solSesame").onchange = (e) => cambiar([{ k: "set", p: ["config", "solicitud", "sesame"], v: e.target.checked }], "Sesame");
   }
 
   /* ------------------------------------------------------------------------
@@ -3252,9 +3350,10 @@
       render();
     });
     $("copiarDeBtn").addEventListener("click", () => abrirCopiar());
-    $("compCerrar").addEventListener("click", cerrarCompensacion);
-    $("compModal").addEventListener("click", (e) => { if (e.target === $("compModal")) cerrarCompensacion(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("compModal").classList.contains("hidden")) cerrarCompensacion(); });
+    $("pedirCerrar").addEventListener("click", cerrarPedir);
+    $("pedirModal").addEventListener("click", (e) => { if (e.target === $("pedirModal")) cerrarPedir(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("pedirModal").classList.contains("hidden")) cerrarPedir(); });
+
     $("copiarCerrar").addEventListener("click", cerrarCopiar);
     $("copiarModal").addEventListener("click", (e) => { if (e.target === $("copiarModal")) cerrarCopiar(); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("copiarModal").classList.contains("hidden")) cerrarCopiar(); });
@@ -3326,9 +3425,9 @@
         return;
       }
       const textoProrroga = $("cfgProrroga").value.trim();
-      const prorroga = textoProrroga ? deDiaMes(textoProrroga) : "";
-      if (textoProrroga && (!prorroga || prorroga > "03-31")) {
-        toast("La prórroga va en formato día/mes, entre enero y marzo, por ejemplo 06/01. Déjala vacía si no hay prórroga.", "warn");
+      const prorroga = !textoProrroga ? "" : /santa|^ss$/i.test(textoProrroga) ? "SS" : deDiaMes(textoProrroga);
+      if (textoProrroga && (!prorroga || (prorroga !== "SS" && prorroga > "04-30"))) {
+        toast("La prórroga va en formato día/mes, entre enero y abril (por ejemplo 06/01), o escribe «Semana Santa». Déjala vacía si no hay prórroga.", "warn");
         return;
       }
       document.activeElement && document.activeElement.blur();
