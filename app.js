@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.17.1";
+  const APP_VERSION = "1.17.2";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -366,6 +366,7 @@
       };
       const asign = {};
       const fuera = [];
+      const excede = [];
       const usar = (d, b, a) => { asign[d] = { bolsa: b, anio: a }; libres[k(b, a)]--; };
       const quedan = (b, a) => libres[k(b, a)] > 0;
       const orden = dias.slice().sort();
@@ -376,10 +377,12 @@
           else usar(d, modo, yearOf(d));
         }
       } else if (modo === "navidad") {
+        // Los días especiales de Navidad tienen cupo (3) y no se pasa de él
         for (const d of orden) {
           const an = anioNavidad(d, cfg);
           if (an === null) fuera.push(d);
-          else usar(d, "navidad", an);
+          else if (quedan("navidad", an)) usar(d, "navidad", an);
+          else excede.push(d);
         }
       } else if (modo === "ordinaria") {
         for (const d of orden) {
@@ -421,7 +424,7 @@
         }
         for (const d of orden) if (!asign[d]) usar(d, "ordinaria", yearOf(d));
       }
-      return { asign, fuera, libres, antes };
+      return { asign, fuera, excede, libres, antes };
     }
 
     function cupos(anio, cfg) {
@@ -1848,7 +1851,10 @@
     const M = ST.motor;
     const hoy = todayStr();
     const origen = FORM.original ? FORM.original.fechas : [];
-    const base = aplicarOps(ST.datos, origen.map((d) => ({ k: "del", p: ["vacaciones", d] })));
+    // Los días del rango se van a reescribir: no cuentan como ya gastados
+    const quitar = new Set(origen);
+    for (let d = desde; d <= hasta; d = addDays(d, 1)) if (ST.datos.vacaciones[d]) quitar.add(d);
+    const base = aplicarOps(ST.datos, Array.from(quitar).map((d) => ({ k: "del", p: ["vacaciones", d] })));
     r.base = base;
     const laborables = [];
     for (let d = desde; d <= hasta; d = addDays(d, 1)) {
@@ -1859,16 +1865,21 @@
     r.libres = rep.libres;
     r.antes = rep.antes;
     r.fuera = rep.fuera;
+    if (rep.excede && rep.excede.length) {
+      const a = M.anioNavidad(rep.excede[0], ST.datos.config);
+      const cup = M.cupos(a, ST.datos.config).navidad;
+      r.errores.push("Los días especiales de Navidad de " + a + " son " + cup + " y no hay más: " + plural(rep.excede.length, "día no cabe", "días no caben") + ". Elige «Automática»: pone primero los ordinarios y deja los " + cup + " de Navidad para el final.");
+    }
     for (const d of laborables) {
       const a = rep.asign[d];
       if (a) r.dias.push({ d, bolsa: a.bolsa, anio: a.anio, previo: base.vacaciones[d] || null });
     }
     const ex = (ST.datos.config.extras || []).find((e) => e.id === modo);
     if (ex && ex.solo.length) r.extraSolo = "solo " + ex.solo.map((m) => m.slice(3) + "/" + m.slice(0, 2)).join(" o ");
-    if (!r.dias.length) {
+    if (!r.dias.length && !r.errores.length) {
       r.errores.push(r.fuera.length ? (r.extraSolo ? "Ningún día del rango vale para «" + ex.nombre + "» (" + r.extraSolo + ")." : "Ningún día del rango cae dentro de la ventana de Navidad.") : "En ese rango no hay días laborables: no gastas vacaciones.");
     }
-    r.ok = r.dias.length > 0;
+    r.ok = r.dias.length > 0 && !r.errores.length;
     return r;
   }
 
