@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.17.2";
+  const APP_VERSION = "1.17.3";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -3366,7 +3366,8 @@
     const dias = (hh) => String(Math.round((hh / R.h) * 100) / 100).replace(".", ",");
     const sinFiesta = sum.reduce((n, x, i) => n + (cols[i].tipo === "f" ? 0 : x), 0);
     const pie = '<tr class="ter-sum"><td>Horas</td>' + sum.map((x) => "<td>" + (num(x) || "0") + "</td>").join("") + "<td>" + num(sum.reduce((n, x) => n + x, 0)) + "</td></tr>" +
-      '<tr class="ter-sum dias"><td>Días</td>' + sum.map((x) => "<td>" + dias(x) + "</td>").join("") + "<td></td></tr>";
+      '<tr class="ter-sum dias"><td>Días</td>' + sum.map((x) => "<td>" + dias(x) + "</td>").join("") + "<td></td></tr>" +
+      '<tr class="ter-sum ter-final"><td colspan="' + (cols.length + 2) + '">Total para TER (proyecto + vacaciones + comercial, sin FIESTA): <b>' + (num(sinFiesta) || "0") + " h</b> (" + dias(sinFiesta) + " días)</td></tr>";
     const total = sum.reduce((n, x) => n + x, 0);
     const sinAprobar = R.vac.filter((d) => ST.datos.vacaciones[d].estado !== "aprobado").length;
     const kpi = (v, t2, cls) => '<div class="kpi ' + (cls || "") + '"><b>' + v + "</b><span>" + t2 + "</span></div>";

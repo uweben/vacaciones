@@ -773,3 +773,5 @@ body.no-admin .tab[data-view="resumen"], body.no-admin #view-resumen { display: 
 .ter-tabla td.ter-tot { color: var(--muted); }
 .ter-tabla tfoot td { font-weight: 700; text-align: center !important; }
 .ter-tabla tfoot tr.dias td { color: var(--ord); }
+.ter-tabla tfoot tr.ter-final td { text-align: right !important; background: var(--ink); color: #fff; font-weight: 600; padding: 9px 12px; }
+.ter-tabla tfoot tr.ter-final b { font-size: 15px; }
