@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.17.0";
+  const APP_VERSION = "1.17.1";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -3294,7 +3294,9 @@
     const vacPorCodigo = {};
     for (const d of vac) {
       const v = ST.datos.vacaciones[d];
-      const k = "VAC" + M.anioImputacion(d, v, ST.datos.config);
+      // Ordinarios: VAC + año al que cuentan (agotados los de un año, los siguientes ya van al año siguiente).
+      // Días especiales de Navidad: DAEBIP + año (Special Days de BIP)
+      const k = (v.bolsa === "navidad" ? "DAEBIP" : "VAC") + M.anioImputacion(d, v, ST.datos.config);
       (vacPorCodigo[k] = vacPorCodigo[k] || []).push(d);
     }
     return { y, m, lab, vac, trab, fest, comDias, porDia, vacPorCodigo, plan, objetivo, clave, esreep: t.esreep[y] || t.esreep[String(y)] || "", h };
@@ -3326,7 +3328,7 @@
     const linea = (codigo, total, diasTxt) => "<tr><td><b>" + esc(codigo) + "</b></td><td>" + horasTxt(total) + "</td><td>" + diasTxt + "</td></tr>";
     const partes = (full, parc, campo) => [full.length ? "8 h: " + listaDias(full) : "", ...parc.map((d) => horasTxt(R.porDia[d][campo]) + ": " + parse(d).getUTCDate())].filter(Boolean).join(" · ") || "—";
     // Rejilla como en TER: una fila por día del mes, una columna por código
-    const vacCods = Object.keys(R.vacPorCodigo).sort();
+    const vacCods = Object.keys(R.vacPorCodigo).sort((a, b) => (a.slice(-4) + a < b.slice(-4) + b ? -1 : 1));
     const cols = [{ cod: esreep, tipo: "e" }].concat(vacCods.map((k) => ({ cod: k, tipo: "v" })), [{ cod: t.comercial, tipo: "c" }, { cod: "FIESTA", tipo: "f" }]);
     const dim = new Date(Date.UTC(R.y, R.m + 1, 0)).getUTCDate();
     const DIAS_SEM = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
