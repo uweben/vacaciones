@@ -751,3 +751,4 @@ body.no-admin .tab[data-view="resumen"], body.no-admin #view-resumen { display: 
 .warn-txt { color: #9a5a12; }
 .ter-codigo { max-width: 200px; margin-left: auto; }
 .ter-tabla th:nth-child(3), .ter-tabla th:first-child { text-align: left; }
+.ter-plan { min-width: 190px; }

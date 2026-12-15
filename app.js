@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.16.0";
+  const APP_VERSION = "1.16.1";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -145,6 +145,8 @@
         comercial: String(c.ter.comercial || "ACTCOMIT1"),
         comercialNombre: String(c.ter.comercialNombre || ""),
         pct: Number.isFinite(c.ter.pct) ? c.ter.pct : 20,
+        // Días planificados en Navision para el proyecto ESREEP, por mes ("2027-01": 15)
+        plan: c.ter.plan && typeof c.ter.plan === "object" ? c.ter.plan : {},
         horas: Number.isFinite(c.ter.horas) ? c.ter.horas : 8
       };
     }
@@ -3273,7 +3275,12 @@
       if (ST.datos.vacaciones[d]) vac.push(d); else trab.push(d);
     }
     const r2 = (x) => Math.round(x * 100) / 100;
-    const comDias = Math.min(trab.length, Math.max(0, r2(lab.length * t.pct / 100 - vac.length)));
+    // Días para ESREEP: los planificados en Navision ese mes; si no hay dato, el 80 % de los laborables.
+    // Lo que falta hasta los laborables va a comercial, descontando antes las vacaciones.
+    const clave = y + "-" + String(m + 1).padStart(2, "0");
+    const plan = Number.isFinite(t.plan[clave]) ? t.plan[clave] : null;
+    const objetivo = plan !== null ? Math.min(plan, lab.length) : r2(lab.length * (100 - t.pct) / 100);
+    const comDias = Math.min(trab.length, Math.max(0, r2(lab.length - objetivo - vac.length)));
     // Reparto por días: comercial al final del mes
     const porDia = {};
     for (const d of trab) porDia[d] = { e: h, c: 0 };
@@ -3290,7 +3297,7 @@
       const k = "VAC" + M.anioImputacion(d, v, ST.datos.config);
       (vacPorCodigo[k] = vacPorCodigo[k] || []).push(d);
     }
-    return { y, m, lab, vac, trab, fest, comDias, porDia, vacPorCodigo, esreep: t.esreep[y] || t.esreep[String(y)] || "", h };
+    return { y, m, lab, vac, trab, fest, comDias, porDia, vacPorCodigo, plan, objetivo, clave, esreep: t.esreep[y] || t.esreep[String(y)] || "", h };
   }
   function listaDias(dias) {
     // «1–4, 9–11, 14» con los días del mes
@@ -3319,14 +3326,17 @@
     const linea = (codigo, total, diasTxt) => "<tr><td><b>" + esc(codigo) + "</b></td><td>" + horasTxt(total) + "</td><td>" + diasTxt + "</td></tr>";
     const partes = (full, parc, campo) => [full.length ? "8 h: " + listaDias(full) : "", ...parc.map((d) => horasTxt(R.porDia[d][campo]) + ": " + parse(d).getUTCDate())].filter(Boolean).join(" · ") || "—";
     let filas = linea(esreep, totE, partes(e8, eParc, "e"));
-    filas += linea(t.comercial + (t.comercialNombre ? " · " + t.comercialNombre : ""), totC, totC ? partes(c8, cParc, "c") : "Nada este mes: las vacaciones ya cubren el " + t.pct + " %");
+    filas += linea(t.comercial + (t.comercialNombre ? " · " + t.comercialNombre : ""), totC, totC ? partes(c8, cParc, "c") : "Nada este mes: " + (R.lab.length - R.objetivo > 0 ? "las vacaciones ya cubren el resto" : "todo va a ESREEP"));
     for (const [k, ds] of Object.entries(R.vacPorCodigo)) filas += linea(k, ds.length * R.h, "8 h: " + listaDias(ds));
     filas += '<tr class="muted"><td>FIESTA</td><td>' + horasTxt(R.fest.length * R.h) + "</td><td>" + (R.fest.length ? "Ya viene rellena en TER (" + listaDias(R.fest) + ")" : "—") + "</td></tr>";
     const total = totE + totC + R.vac.length * R.h + R.fest.length * R.h;
     const sinAprobar = R.vac.filter((d) => ST.datos.vacaciones[d].estado !== "aprobado").length;
     box.innerHTML = '<h3 class="resumen-sub">Imputación TER</h3>' +
       '<div class="ter-cab"><label class="field">Mes<select id="terMes">' + MESES.map((n, i) => '<option value="' + i + '"' + (i === TER.mes ? " selected" : "") + ">" + cap(n) + " " + UI.anio + "</option>").join("") + "</select></label>" +
-      '<p class="hint">' + R.lab.length + " días laborables · " + plural(R.vac.length, "día de vacaciones", "días de vacaciones") + " · trabajas " + R.trab.length + ". Comercial: " + t.pct + " % de " + R.lab.length + " = " + String(r1(R.lab.length * t.pct / 100)).replace(".", ",") + " días, menos " + R.vac.length + " de vacaciones = <b>" + String(r1(R.comDias)).replace(".", ",") + "</b>.</p></div>" +
+      '<label class="field ter-plan">Días en Navision (' + esc(R.esreep || "ESREEP") + ')<input id="terPlan" type="number" min="0" max="31" step="0.5" value="' + (R.plan !== null ? R.plan : "") + '" placeholder="' + String(r1(R.lab.length * (100 - t.pct) / 100)).replace(".", ",") + ' (80 %)"></label>' +
+      '<p class="hint">' + R.lab.length + " días laborables · " + plural(R.vac.length, "día de vacaciones", "días de vacaciones") + " · trabajas " + R.trab.length + ". " +
+      (R.plan !== null ? "Navision planifica " + String(R.plan).replace(".", ",") + " días a ESREEP" : "Sin dato de Navision: uso el 80 %, " + String(r1(R.objetivo)).replace(".", ",") + " días a ESREEP") +
+      "; quedan " + String(r1(R.lab.length - R.objetivo)).replace(".", ",") + ", menos " + R.vac.length + " de vacaciones → comercial <b>" + String(r1(R.comDias)).replace(".", ",") + "</b>.</p></div>" +
       '<div class="tabla-wrap"><table class="tabla ter-tabla"><thead><tr><th>Código</th><th>Horas</th><th>Días del mes</th></tr></thead><tbody>' + filas + "</tbody>" +
       "<tfoot><tr><td>Total del mes</td><td>" + horasTxt(total) + '</td><td></td></tr></tfoot></table></div>' +
       (sinAprobar ? '<p class="hint warn-txt">' + plural(sinAprobar, "día de vacaciones de este mes aún no está aprobado", "días de vacaciones de este mes aún no están aprobados") + ": si cambian, cambia la imputación.</p>" : "") +
@@ -3337,6 +3347,10 @@
       cambiar([v ? { k: "set", p: ["config", "ter", "esreep", String(UI.anio)], v } : { k: "del", p: ["config", "ter", "esreep", String(UI.anio)] }], "código ESREEP de " + UI.anio);
     };
     $("terMes").onchange = (e) => { TER.mes = +e.target.value; renderTer(); };
+    $("terPlan").onchange = (e) => {
+      const v = e.target.value === "" ? null : Math.max(0, Number(e.target.value));
+      cambiar([v === null ? { k: "del", p: ["config", "ter", "plan", R.clave] } : { k: "set", p: ["config", "ter", "plan", R.clave], v }], "días de Navision de " + R.clave);
+    };
     $("terCopiar").onclick = () => {
       const txt = Array.from(box.querySelectorAll(".ter-tabla tbody tr")).map((tr) => Array.from(tr.cells).map((c) => c.textContent).join(" — ")).join("\n");
       copiarTexto(cap(MESES[TER.mes]) + " " + UI.anio + "\n" + txt + "\nTotal: " + horasTxt(total));
