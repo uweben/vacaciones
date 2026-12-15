@@ -739,3 +739,15 @@ body.no-admin .card.profunda::before {
 .propuesta p { margin: 0 0 8px; }
 /* Quien no gestiona la app no tiene la pestaña Resumen */
 body.no-admin .tab[data-view="resumen"], body.no-admin #view-resumen { display: none !important; }
+
+/* Imputación TER */
+.ter-box { margin-top: 8px; }
+.ter-cab { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+.ter-cab .field { min-width: 170px; }
+.ter-cab .hint { flex: 1; min-width: 240px; margin: 0 0 6px; }
+.ter-tabla td:nth-child(3) { text-align: left; white-space: normal; }
+.ter-tabla td:first-child { text-align: left; }
+.ter-tabla tr.muted td { color: var(--muted); }
+.warn-txt { color: #9a5a12; }
+.ter-codigo { max-width: 200px; margin-left: auto; }
+.ter-tabla th:nth-child(3), .ter-tabla th:first-child { text-align: left; }

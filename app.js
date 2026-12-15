@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.15.0";
+  const APP_VERSION = "1.16.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -138,6 +138,16 @@
       solo: Array.isArray(e.solo) ? e.solo.filter((m) => /^\d\d-\d\d$/.test(m)) : []
     })) : [];
     d.config.compensacion = !!c.compensacion;
+    // Imputación de horas (TER): código ESREEP por año, código comercial, % y horas por día
+    if (c.ter && typeof c.ter === "object") {
+      d.config.ter = {
+        esreep: c.ter.esreep && typeof c.ter.esreep === "object" ? c.ter.esreep : {},
+        comercial: String(c.ter.comercial || "ACTCOMIT1"),
+        comercialNombre: String(c.ter.comercialNombre || ""),
+        pct: Number.isFinite(c.ter.pct) ? c.ter.pct : 20,
+        horas: Number.isFinite(c.ter.horas) ? c.ter.horas : 8
+      };
+    }
     if (c.solicitud && typeof c.solicitud === "object") d.config.solicitud = { correo: String(c.solicitud.correo || ""), sesame: !!c.solicitud.sesame };
     d.vacaciones = raw.vacaciones && typeof raw.vacaciones === "object" ? raw.vacaciones : {};
     d.notas = raw.notas && typeof raw.notas === "object" ? raw.notas : {};
@@ -2232,6 +2242,7 @@
       filas.map((r, m) => "<tr" + (todayStr().slice(0, 7) === anio + "-" + String(m + 1).padStart(2, "0") ? ' class="actual"' : "") + "><td>" + cap(MESES[m]) + "</td><td>" + r.lab + "</td><td>" + r.fest + "</td>" + celdaVac(r) + '<td class="c-vac">' + r.trab + "</td><td>" + r.sinColeLab + "</td><td>" + r.sinNinos + '</td><td class="' + (r.cubrir ? "cub" : "") + '">' + r.cubrir + "</td></tr>").join("") +
       '</tbody><tfoot><tr><td>Total</td><td>' + tot.lab + "</td><td>" + tot.fest + "</td>" + celdaVac(tot).replace('<div class="vbar">', '<div class="vbar" style="display:none">') + '<td class="c-vac">' + tot.trab + "</td><td>" + tot.sinColeLab + "</td><td>" + tot.sinNinos + '</td><td class="' + (tot.cubrir ? "cub" : "") + '">' + tot.cubrir + "</td></tr></tfoot>";
     renderCustodiaResumen();
+    renderTer();
   }
 
   /** Cuenta días naturales con y sin niños entre dos fechas (incluidas) */
@@ -3238,6 +3249,100 @@
     for (const [id, e] of Object.entries(ST.datos.externas || {})) if (s >= e.desde && s <= e.hasta) return Object.assign({ id }, e);
     return null;
   }
+
+
+  /* ------------------------------------------------------------------------
+     8f. Imputación de horas (TER): qué poner cada mes en cada código
+     ------------------------------------------------------------------------ */
+  const TER = { mes: null };
+  /**
+   * Regla: de los días laborables del mes (sin fines de semana ni festivos), el 80 % va a ESREEP
+   * y el 20 % a Actividad comercial, pero las vacaciones se descuentan de ese 20 %.
+   * Los días de comercial se ponen al final del mes; si sale una fracción, ese día se reparte.
+   */
+  function calcularTer(y, m) {
+    const t = ST.datos.config.ter, M = ST.motor;
+    const h = t.horas;
+    const ini = y + "-" + String(m + 1).padStart(2, "0") + "-01";
+    const fin = addDays(m === 11 ? (y + 1) + "-01-01" : y + "-" + String(m + 2).padStart(2, "0") + "-01", -1);
+    const lab = [], vac = [], trab = [], fest = [];
+    for (let d = ini; d <= fin; d = addDays(d, 1)) {
+      if (dow(d) >= 5) continue;
+      if (M.esFestivo(d)) { fest.push(d); continue; }
+      lab.push(d);
+      if (ST.datos.vacaciones[d]) vac.push(d); else trab.push(d);
+    }
+    const r2 = (x) => Math.round(x * 100) / 100;
+    const comDias = Math.min(trab.length, Math.max(0, r2(lab.length * t.pct / 100 - vac.length)));
+    // Reparto por días: comercial al final del mes
+    const porDia = {};
+    for (const d of trab) porDia[d] = { e: h, c: 0 };
+    let resto = comDias;
+    for (let i = trab.length - 1; i >= 0 && resto > 0; i--) {
+      const parte = Math.min(1, resto);
+      porDia[trab[i]] = { e: r2(h * (1 - parte)), c: r2(h * parte) };
+      resto = r2(resto - parte);
+    }
+    // Vacaciones por código (VAC + año al que cuentan)
+    const vacPorCodigo = {};
+    for (const d of vac) {
+      const v = ST.datos.vacaciones[d];
+      const k = "VAC" + M.anioImputacion(d, v, ST.datos.config);
+      (vacPorCodigo[k] = vacPorCodigo[k] || []).push(d);
+    }
+    return { y, m, lab, vac, trab, fest, comDias, porDia, vacPorCodigo, esreep: t.esreep[y] || t.esreep[String(y)] || "", h };
+  }
+  function listaDias(dias) {
+    // «1–4, 9–11, 14» con los días del mes
+    const n = dias.map((d) => parse(d).getUTCDate()).sort((a, b) => a - b);
+    const out = [];
+    for (let i = 0; i < n.length; i++) {
+      let j = i;
+      while (j + 1 < n.length && n[j + 1] === n[j] + 1) j++;
+      out.push(j > i ? n[i] + "–" + n[j] : String(n[i]));
+      i = j;
+    }
+    return out.join(", ");
+  }
+  const horasTxt = (x) => String(Math.round(x * 10) / 10).replace(".", ",") + " h";
+  function renderTer() {
+    const box = $("terBox");
+    const t = ST.datos.config.ter;
+    box.classList.toggle("hidden", !t);
+    if (!t) return;
+    if (TER.mes === null || TER.anio !== UI.anio) { TER.anio = UI.anio; TER.mes = UI.anio === yearOf(todayStr()) ? parse(todayStr()).getUTCMonth() : 0; }
+    const R = calcularTer(UI.anio, TER.mes);
+    const esreep = R.esreep || "ESREEP (pon el código de " + R.y + " en Ajustes)";
+    const e8 = R.trab.filter((d) => R.porDia[d].e === R.h), eParc = R.trab.filter((d) => R.porDia[d].e > 0 && R.porDia[d].e < R.h);
+    const c8 = R.trab.filter((d) => R.porDia[d].c === R.h), cParc = R.trab.filter((d) => R.porDia[d].c > 0 && R.porDia[d].c < R.h);
+    const totE = R.trab.reduce((n, d) => n + R.porDia[d].e, 0), totC = R.trab.reduce((n, d) => n + R.porDia[d].c, 0);
+    const linea = (codigo, total, diasTxt) => "<tr><td><b>" + esc(codigo) + "</b></td><td>" + horasTxt(total) + "</td><td>" + diasTxt + "</td></tr>";
+    const partes = (full, parc, campo) => [full.length ? "8 h: " + listaDias(full) : "", ...parc.map((d) => horasTxt(R.porDia[d][campo]) + ": " + parse(d).getUTCDate())].filter(Boolean).join(" · ") || "—";
+    let filas = linea(esreep, totE, partes(e8, eParc, "e"));
+    filas += linea(t.comercial + (t.comercialNombre ? " · " + t.comercialNombre : ""), totC, totC ? partes(c8, cParc, "c") : "Nada este mes: las vacaciones ya cubren el " + t.pct + " %");
+    for (const [k, ds] of Object.entries(R.vacPorCodigo)) filas += linea(k, ds.length * R.h, "8 h: " + listaDias(ds));
+    filas += '<tr class="muted"><td>FIESTA</td><td>' + horasTxt(R.fest.length * R.h) + "</td><td>" + (R.fest.length ? "Ya viene rellena en TER (" + listaDias(R.fest) + ")" : "—") + "</td></tr>";
+    const total = totE + totC + R.vac.length * R.h + R.fest.length * R.h;
+    const sinAprobar = R.vac.filter((d) => ST.datos.vacaciones[d].estado !== "aprobado").length;
+    box.innerHTML = '<h3 class="resumen-sub">Imputación TER</h3>' +
+      '<div class="ter-cab"><label class="field">Mes<select id="terMes">' + MESES.map((n, i) => '<option value="' + i + '"' + (i === TER.mes ? " selected" : "") + ">" + cap(n) + " " + UI.anio + "</option>").join("") + "</select></label>" +
+      '<p class="hint">' + R.lab.length + " días laborables · " + plural(R.vac.length, "día de vacaciones", "días de vacaciones") + " · trabajas " + R.trab.length + ". Comercial: " + t.pct + " % de " + R.lab.length + " = " + String(r1(R.lab.length * t.pct / 100)).replace(".", ",") + " días, menos " + R.vac.length + " de vacaciones = <b>" + String(r1(R.comDias)).replace(".", ",") + "</b>.</p></div>" +
+      '<div class="tabla-wrap"><table class="tabla ter-tabla"><thead><tr><th>Código</th><th>Horas</th><th>Días del mes</th></tr></thead><tbody>' + filas + "</tbody>" +
+      "<tfoot><tr><td>Total del mes</td><td>" + horasTxt(total) + '</td><td></td></tr></tfoot></table></div>' +
+      (sinAprobar ? '<p class="hint warn-txt">' + plural(sinAprobar, "día de vacaciones de este mes aún no está aprobado", "días de vacaciones de este mes aún no están aprobados") + ": si cambian, cambia la imputación.</p>" : "") +
+      '<div class="row-btns"><button type="button" class="ghost-btn dark small" id="terCopiar">Copiar resumen</button>' +
+      '<label class="field ter-codigo">Código ESREEP de ' + UI.anio + '<input id="terEsreep" type="text" value="' + esc(R.esreep) + '" placeholder="ESREEP0XX"></label></div>';
+    $("terEsreep").onchange = (e) => {
+      const v = e.target.value.trim().toUpperCase();
+      cambiar([v ? { k: "set", p: ["config", "ter", "esreep", String(UI.anio)], v } : { k: "del", p: ["config", "ter", "esreep", String(UI.anio)] }], "código ESREEP de " + UI.anio);
+    };
+    $("terMes").onchange = (e) => { TER.mes = +e.target.value; renderTer(); };
+    $("terCopiar").onclick = () => {
+      const txt = Array.from(box.querySelectorAll(".ter-tabla tbody tr")).map((tr) => Array.from(tr.cells).map((c) => c.textContent).join(" — ")).join("\n");
+      copiarTexto(cap(MESES[TER.mes]) + " " + UI.anio + "\n" + txt + "\nTotal: " + horasTxt(total));
+    };
+  }
+  function r1(x) { return Math.round(x * 10) / 10; }
 
   /* ------------------------------------------------------------------------
      9. Eventos
