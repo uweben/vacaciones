@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.16.1";
+  const APP_VERSION = "1.17.0";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -3325,20 +3325,51 @@
     const totE = R.trab.reduce((n, d) => n + R.porDia[d].e, 0), totC = R.trab.reduce((n, d) => n + R.porDia[d].c, 0);
     const linea = (codigo, total, diasTxt) => "<tr><td><b>" + esc(codigo) + "</b></td><td>" + horasTxt(total) + "</td><td>" + diasTxt + "</td></tr>";
     const partes = (full, parc, campo) => [full.length ? "8 h: " + listaDias(full) : "", ...parc.map((d) => horasTxt(R.porDia[d][campo]) + ": " + parse(d).getUTCDate())].filter(Boolean).join(" · ") || "—";
-    let filas = linea(esreep, totE, partes(e8, eParc, "e"));
-    filas += linea(t.comercial + (t.comercialNombre ? " · " + t.comercialNombre : ""), totC, totC ? partes(c8, cParc, "c") : "Nada este mes: " + (R.lab.length - R.objetivo > 0 ? "las vacaciones ya cubren el resto" : "todo va a ESREEP"));
-    for (const [k, ds] of Object.entries(R.vacPorCodigo)) filas += linea(k, ds.length * R.h, "8 h: " + listaDias(ds));
-    filas += '<tr class="muted"><td>FIESTA</td><td>' + horasTxt(R.fest.length * R.h) + "</td><td>" + (R.fest.length ? "Ya viene rellena en TER (" + listaDias(R.fest) + ")" : "—") + "</td></tr>";
-    const total = totE + totC + R.vac.length * R.h + R.fest.length * R.h;
+    // Rejilla como en TER: una fila por día del mes, una columna por código
+    const vacCods = Object.keys(R.vacPorCodigo).sort();
+    const cols = [{ cod: esreep, tipo: "e" }].concat(vacCods.map((k) => ({ cod: k, tipo: "v" })), [{ cod: t.comercial, tipo: "c" }, { cod: "FIESTA", tipo: "f" }]);
+    const dim = new Date(Date.UTC(R.y, R.m + 1, 0)).getUTCDate();
+    const DIAS_SEM = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+    const sum = cols.map(() => 0);
+    const num = (x) => (x ? String(Math.round(x * 10) / 10).replace(".", ",") : "");
+    let filas = "";
+    for (let d = 1; d <= dim; d++) {
+      const k = R.y + "-" + String(R.m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+      const w = dow(k), finde = w >= 5;
+      let fila = 0;
+      const celdas = cols.map((c, i) => {
+        let hh = 0;
+        if (c.tipo === "e" && R.porDia[k]) hh = R.porDia[k].e;
+        else if (c.tipo === "c" && R.porDia[k]) hh = R.porDia[k].c;
+        else if (c.tipo === "v" && (R.vacPorCodigo[c.cod] || []).includes(k)) hh = R.h;
+        else if (c.tipo === "f" && R.fest.includes(k)) hh = R.h;
+        sum[i] += hh;
+        fila += hh;
+        return '<td class="ter-c ' + c.tipo + (hh ? " lleno" : "") + (hh && hh < R.h ? " parcial" : "") + '">' + num(hh) + "</td>";
+      }).join("");
+      filas += '<tr class="' + (finde ? "finde" : "") + '"><td class="ter-dia"><b>' + d + "</b> " + DIAS_SEM[w] + "</td>" + celdas + '<td class="ter-tot">' + (num(fila) || "0") + "</td></tr>";
+    }
+    // Totales por columna (horas y días) y suma sin festivos
+    const dias = (hh) => String(Math.round((hh / R.h) * 100) / 100).replace(".", ",");
+    const sinFiesta = sum.reduce((n, x, i) => n + (cols[i].tipo === "f" ? 0 : x), 0);
+    const pie = '<tr class="ter-sum"><td>Horas</td>' + sum.map((x) => "<td>" + (num(x) || "0") + "</td>").join("") + "<td>" + num(sum.reduce((n, x) => n + x, 0)) + "</td></tr>" +
+      '<tr class="ter-sum dias"><td>Días</td>' + sum.map((x) => "<td>" + dias(x) + "</td>").join("") + "<td></td></tr>";
+    const total = sum.reduce((n, x) => n + x, 0);
     const sinAprobar = R.vac.filter((d) => ST.datos.vacaciones[d].estado !== "aprobado").length;
+    const kpi = (v, t2, cls) => '<div class="kpi ' + (cls || "") + '"><b>' + v + "</b><span>" + t2 + "</span></div>";
     box.innerHTML = '<h3 class="resumen-sub">Imputación TER</h3>' +
       '<div class="ter-cab"><label class="field">Mes<select id="terMes">' + MESES.map((n, i) => '<option value="' + i + '"' + (i === TER.mes ? " selected" : "") + ">" + cap(n) + " " + UI.anio + "</option>").join("") + "</select></label>" +
       '<label class="field ter-plan">Días en Navision (' + esc(R.esreep || "ESREEP") + ')<input id="terPlan" type="number" min="0" max="31" step="0.5" value="' + (R.plan !== null ? R.plan : "") + '" placeholder="' + String(r1(R.lab.length * (100 - t.pct) / 100)).replace(".", ",") + ' (80 %)"></label>' +
       '<p class="hint">' + R.lab.length + " días laborables · " + plural(R.vac.length, "día de vacaciones", "días de vacaciones") + " · trabajas " + R.trab.length + ". " +
       (R.plan !== null ? "Navision planifica " + String(R.plan).replace(".", ",") + " días a ESREEP" : "Sin dato de Navision: uso el 80 %, " + String(r1(R.objetivo)).replace(".", ",") + " días a ESREEP") +
       "; quedan " + String(r1(R.lab.length - R.objetivo)).replace(".", ",") + ", menos " + R.vac.length + " de vacaciones → comercial <b>" + String(r1(R.comDias)).replace(".", ",") + "</b>.</p></div>" +
-      '<div class="tabla-wrap"><table class="tabla ter-tabla"><thead><tr><th>Código</th><th>Horas</th><th>Días del mes</th></tr></thead><tbody>' + filas + "</tbody>" +
-      "<tfoot><tr><td>Total del mes</td><td>" + horasTxt(total) + '</td><td></td></tr></tfoot></table></div>' +
+      '<div class="kpis ter-kpis">' + cols.filter((c) => c.tipo !== "f").map((c) => {
+        const i = cols.indexOf(c);
+        return kpi(dias(sum[i]) + " d", esc(c.cod) + " · " + horasTxt(sum[i]), "ter-" + c.tipo);
+      }).join("") + kpi(dias(sinFiesta) + " d", "Total sin festivos · " + horasTxt(sinFiesta), "ter-total") + "</div>" +
+      '<div class="tabla-wrap ter-wrap"><table class="tabla ter-tabla"><thead><tr><th>Día</th>' + cols.map((c) => "<th>" + esc(c.cod) + "</th>").join("") + "<th></th></tr></thead><tbody>" + filas + "</tbody>" +
+      "<tfoot>" + pie + "</tfoot></table></div>" +
+      '<p class="hint">' + esc(t.comercial) + (t.comercialNombre ? " = " + esc(t.comercialNombre) : "") + ". FIESTA ya viene rellena en TER; aquí solo sirve para cuadrar el total del mes (" + horasTxt(total) + ").</p>" +
       (sinAprobar ? '<p class="hint warn-txt">' + plural(sinAprobar, "día de vacaciones de este mes aún no está aprobado", "días de vacaciones de este mes aún no están aprobados") + ": si cambian, cambia la imputación.</p>" : "") +
       '<div class="row-btns"><button type="button" class="ghost-btn dark small" id="terCopiar">Copiar resumen</button>' +
       '<label class="field ter-codigo">Código ESREEP de ' + UI.anio + '<input id="terEsreep" type="text" value="' + esc(R.esreep) + '" placeholder="ESREEP0XX"></label></div>';
@@ -3352,8 +3383,8 @@
       cambiar([v === null ? { k: "del", p: ["config", "ter", "plan", R.clave] } : { k: "set", p: ["config", "ter", "plan", R.clave], v }], "días de Navision de " + R.clave);
     };
     $("terCopiar").onclick = () => {
-      const txt = Array.from(box.querySelectorAll(".ter-tabla tbody tr")).map((tr) => Array.from(tr.cells).map((c) => c.textContent).join(" — ")).join("\n");
-      copiarTexto(cap(MESES[TER.mes]) + " " + UI.anio + "\n" + txt + "\nTotal: " + horasTxt(total));
+      const lineas = cols.filter((c) => c.tipo !== "f").map((c) => { const i = cols.indexOf(c); return c.cod + ": " + dias(sum[i]) + " días · " + horasTxt(sum[i]); });
+      copiarTexto(cap(MESES[TER.mes]) + " " + UI.anio + "\n" + lineas.join("\n") + "\nTotal sin festivos: " + dias(sinFiesta) + " días · " + horasTxt(sinFiesta));
     };
   }
   function r1(x) { return Math.round(x * 10) / 10; }

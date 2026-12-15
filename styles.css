@@ -752,3 +752,24 @@ body.no-admin .tab[data-view="resumen"], body.no-admin #view-resumen { display: 
 .ter-codigo { max-width: 200px; margin-left: auto; }
 .ter-tabla th:nth-child(3), .ter-tabla th:first-child { text-align: left; }
 .ter-plan { min-width: 190px; }
+
+.ter-kpis { margin: 10px 0; }
+.ter-kpis .kpi.ter-e b { color: var(--ord); }
+.ter-kpis .kpi.ter-v b { color: #0e8a4f; }
+.ter-kpis .kpi.ter-c b { color: var(--ext); }
+.ter-kpis .kpi.ter-total { background: var(--ink); color: #fff; }
+.ter-kpis .kpi.ter-total b, .ter-kpis .kpi.ter-total span { color: #fff; }
+.ter-wrap { max-height: 560px; overflow: auto; }
+.ter-tabla th { position: sticky; top: 0; background: #fff; z-index: 1; font-size: 11px; }
+.ter-tabla td, .ter-tabla th { text-align: center !important; padding: 5px 8px; }
+.ter-tabla td.ter-dia { text-align: left !important; white-space: nowrap; }
+.ter-tabla tr.finde td { color: var(--muted); background: #f6f7fb; }
+.ter-tabla td.ter-c.lleno { font-weight: 700; }
+.ter-tabla td.e.lleno { background: #e8eefc; }
+.ter-tabla td.v.lleno { background: #e3f4ea; }
+.ter-tabla td.c.lleno { background: var(--ext-soft); }
+.ter-tabla td.f.lleno { background: #f1f1f4; color: var(--muted); font-weight: 600; }
+.ter-tabla td.parcial { outline: 2px dashed var(--ext); outline-offset: -3px; }
+.ter-tabla td.ter-tot { color: var(--muted); }
+.ter-tabla tfoot td { font-weight: 700; text-align: center !important; }
+.ter-tabla tfoot tr.dias td { color: var(--ord); }
