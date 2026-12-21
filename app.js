@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.17.4";
+  const APP_VERSION = "1.17.5";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -645,7 +645,7 @@
     vistas: "vac.vistas.v1"
   };
   const $ = (id) => document.getElementById(id);
-  const esMovil = () => window.matchMedia("(max-width: 760px)").matches;
+  const esMovil = () => window.matchMedia("(max-width: 760px), (max-height: 520px)").matches;
 
   function leerLS(k, def) {
     try {
@@ -2596,6 +2596,7 @@
     document.querySelectorAll(".tab-link").forEach((a) => a.classList.toggle("hidden", !soyAdmin()));
     document.body.classList.toggle("sin-portal", !!(p && p.portal === false));
     document.body.classList.toggle("no-admin", !soyAdmin());
+    document.body.classList.toggle("sin-navidad", !(ST.datos.config.cupoNavidad > 0) && !Object.values(ST.datos.vacaciones).some((v) => v.bolsa === "navidad"));
     if (!soyAdmin() && UI.vista === "resumen") { UI.vista = "calendario"; setTimeout(render, 0); }
     $("copiarDeBtn").classList.toggle("hidden", !otros.some((id) => datosOtro(id)));
     // Capas de las demás personas en la leyenda

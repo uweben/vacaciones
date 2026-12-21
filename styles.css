@@ -284,7 +284,7 @@ body.vf-previstas .day.e-aprobado .star, body.vf-previstas .day.e-pendiente .sta
    -------------------------------------------------------------------------- */
 /* Altura fija: así el calendario no se mueve al pasar el ratón por los días.
    En escritorio queda fija bajo la barra superior al bajar por el calendario. */
-@media (min-width: 761px) {
+@media (min-width: 761px) and (min-height: 521px) {
   #view-calendario .day-detail { position: sticky; top: calc(var(--topbar-h, 56px) + 8px); z-index: 20; box-shadow: 0 6px 18px rgba(22, 33, 58, .12); }
 }
 .day-detail {
@@ -560,7 +560,7 @@ body.modal-open { overflow: hidden; }
 /* --------------------------------------------------------------------------
    Móvil
    -------------------------------------------------------------------------- */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 520px) {
   body { font-size: 15px; }
   .topbar { grid-template-columns: 1fr auto; gap: 8px; padding: calc(8px + var(--safe-top)) 12px 8px; }
   .period-label { min-width: 120px; font-size: 14px; }
@@ -693,7 +693,7 @@ body.sin-portal .portal-banner-slot, body.sin-portal #bolsasPortal { display: no
 
 .day-detail:has(.con-otros) { height: 92px; }
 .day-detail-info.con-otros b { display: inline-block; max-width: calc(100% - 120px); vertical-align: middle; }
-@media (max-width: 760px) { .day-detail:has(.con-otros) { height: 102px; } }
+@media (max-width: 760px), (max-height: 520px) { .day-detail:has(.con-otros) { height: 102px; } }
 
 /* ---------- Bolsas extra y compensación (ámbar) ---------- */
 :root { --ext: #b45309; --ext-soft: #fdecc8; }
@@ -775,3 +775,23 @@ body.no-admin .tab[data-view="resumen"], body.no-admin #view-resumen { display: 
 .ter-tabla tfoot tr.dias td { color: var(--ord); }
 .ter-tabla tfoot tr.ter-final td { text-align: right !important; background: var(--ink); color: #fff; font-weight: 600; padding: 9px 12px; }
 .ter-tabla tfoot tr.ter-final b { font-size: 15px; }
+
+/* Nada puede ensanchar la página en el móvil: textos largos se recortan con «…» */
+html, body { max-width: 100%; overflow-x: hidden; }
+.day-detail, .day-detail-info, .layout, .main, .sidebar, .card { min-width: 0; }
+.day-detail-info .tags { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.day-detail-info .tags .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+/* Móvil: el detalle del día ocupa todo el ancho; los botones van debajo y los datos se ven enteros */
+@media (max-width: 760px), (max-height: 520px) {
+  .day-detail, .day-detail:has(.con-otros) { height: auto; min-height: 76px; flex-wrap: wrap; padding: 10px 12px; align-items: flex-start; }
+  .day-detail-info { flex: 1 1 100%; }
+  .day-detail-info b { white-space: normal; }
+  .day-detail-info.con-otros b { display: block; max-width: none; }
+  .day-detail .tags, .day-detail-info .tags { white-space: normal; overflow: visible; }
+  .day-detail-info .tags .tag { white-space: normal; }
+}
+body.sin-navidad .tool[data-tool="navidad"] { display: none; }
+/* Móvil en horizontal: dos meses por fila para aprovechar el ancho */
+@media (max-height: 520px) and (min-width: 700px) {
+  .calendar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
