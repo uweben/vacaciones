@@ -795,3 +795,26 @@ body.sin-navidad .tool[data-tool="navidad"] { display: none; }
 @media (max-height: 520px) and (min-width: 700px) {
   .calendar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Compensación por fin de semana trabajado (rosa), distinta de puente y 24/31 (ámbar) */
+:root { --comp: #be185d; --comp-soft: #fce7f3; }
+.day.v-comp .n { background: var(--comp); color: #fff; font-weight: 700; }
+.day.v-comp.e-pendiente .n { background: repeating-linear-gradient(135deg, var(--comp) 0 5px, #e2649f 5px 10px); }
+.day.v-comp.e-plan .n { background: var(--comp-soft); color: #831843; outline: 2px dashed var(--comp); outline-offset: -2px; }
+.day.past.v-comp .n { opacity: .55; }
+body.vf-ninguna .day.v-comp .n { background: transparent !important; color: inherit !important; outline: none !important; }
+.day-detail .tag.cp { background: var(--comp-soft); color: #831843; }
+.bolsa.comp { background: var(--comp-soft); }
+.mini-ayuda { margin: 6px 0 0; font-size: 11.5px; color: #831843; }
+.periodo.comp .stripe { background: var(--comp); }
+.lg-ext { background: var(--ext); border-color: var(--ext); }
+.lg-ext.lg-pend { background: repeating-linear-gradient(135deg, var(--ext) 0 4px, #e0a35a 4px 8px); }
+.lg-ext.lg-plan { background: var(--ext-soft); border: 2px dashed var(--ext); }
+.lg-comp { background: var(--comp); border-color: var(--comp); }
+.lg-comp.lg-pend { background: repeating-linear-gradient(135deg, var(--comp) 0 4px, #e2649f 4px 8px); }
+.lg-comp.lg-plan { background: var(--comp-soft); border: 2px dashed var(--comp); }
+
+/* Bolsas pequeñas a todo el ancho, con sus cifras en una línea */
+#bolsas .bolsa.mini { grid-column: 1 / -1; }
+.mini-fila span { white-space: nowrap; gap: 6px; }
+#bolsas .bolsa.ord:not(:has(+ .bolsa.nav)) { grid-column: 1 / -1; }

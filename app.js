@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.17.5";
+  const APP_VERSION = "1.17.6";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -1476,7 +1476,7 @@
     return e ? e.nombre : b;
   }
   function claseBolsa(b) {
-    return b === "ordinaria" ? "ord" : b === "navidad" ? "nav" : "ext";
+    return b === "ordinaria" ? "ord" : b === "navidad" ? "nav" : b === "comp" ? "comp" : "ext";
   }
 
   function renderCabecera() {
@@ -1558,10 +1558,11 @@
       if (!s[e.id].cupo && !s[e.id].asignados) continue;
       html += mini(e.nombre, e.solo.length ? "solo " + e.solo.map((m) => m.slice(3) + "/" + m.slice(0, 2)).join(" o ") : plural(s[e.id].cupo, "día en " + anioB, "días en " + anioB), s[e.id]);
     }
-    if (cfg.compensacion && s.comp && s.comp.asignados) {
+    if (cfg.compensacion && s.comp) {
       const c = s.comp;
-      html += '<div class="bolsa ext mini"><div class="bolsa-head"><span class="bolsa-name">Compensación</span><span class="bolsa-sub">' + anioB + '</span></div>' +
-        '<div class="mini-fila"><span>Usados <b>' + (c.disfrutados + c.aprobados + c.pedidos) + "</b></span><span>Por pedir <b>" + c.porPedir + "</b></span></div></div>";
+      html += '<div class="bolsa comp mini"><div class="bolsa-head"><span class="bolsa-name">Compensación</span><span class="bolsa-sub">fines de semana trabajados · ' + anioB + '</span></div>' +
+        '<div class="mini-fila"><span>Usados <b>' + (c.disfrutados + c.aprobados + c.pedidos) + "</b></span><span>Por pedir <b>" + c.porPedir + "</b></span></div>" +
+        (c.asignados ? "" : '<p class="mini-ayuda">Para usar uno: «＋ Añadir vacaciones» → Bolsa «Día de compensación».</p>') + "</div>";
     }
     $("bolsas").innerHTML = html;
   }
@@ -1740,7 +1741,7 @@
     const v = vVis ? D.vacaciones[s] : null;
     if (v) {
       const anioI = M.anioImputacion(s, v, D.config);
-      tags.push('<span class="tag ' + ({ ord: "o", nav: "n", ext: "x" }[claseBolsa(v.bolsa)]) + '">' + esc(nombreBolsa(v.bolsa)) + (v.bolsa === "comp" ? "" : " · cuenta para " + anioI) + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
+      tags.push('<span class="tag ' + ({ ord: "o", nav: "n", ext: "x", comp: "cp" }[claseBolsa(v.bolsa)]) + '">' + esc(v.bolsa === "comp" ? "Compensación por fin de semana trabajado" : nombreBolsa(v.bolsa)) + (v.bolsa === "comp" ? "" : " · cuenta para " + anioI) + " · " + ESTADOS[v.estado] + (s <= todayStr() ? " · disfrutado" : "") + "</span>");
     } else if (M.esLaborable(s)) tags.push('<span class="tag">Laborable</span>');
     const ex = externaDe(s);
     if (ex) tags.unshift('<span class="tag ot" style="--oc:' + COLOR_EXT + '">Vacaciones de ' + esc(ex.quien) + " con " + esc(nombreNinos()) + "</span>");
@@ -1832,7 +1833,7 @@
       '<option value="ordinaria">Ordinaria' + (conNav ? " (STD)" : "") + "</option>" +
       (conNav ? '<option value="navidad">Navidad (Special)</option>' : "");
     for (const e of c.extras || []) h += '<option value="' + esc(e.id) + '">' + esc(e.nombre) + "</option>";
-    if (c.compensacion) h += '<option value="comp">Día de compensación</option>';
+    if (c.compensacion) h += '<option value="comp">Día de compensación (por fin de semana trabajado)</option>';
     $("fBolsa").innerHTML = h;
   }
   function cerrarFormulario() {
@@ -1966,7 +1967,7 @@
     cerrarFormulario();
     const anio = r.dias[0].anio;
     const s = ST.motor.saldo(anio, ST.datos, todayStr());
-    toast((orig ? "Periodo actualizado" : "Vacaciones añadidas") + ": " + rangoTexto(inicio, fin) + ", " + plural(r.dias.length, "día", "días") + ". Te " + (s.ordinaria.disponibles === 1 ? "queda 1 día ordinario" : "quedan " + s.ordinaria.disponibles + " días ordinarios") + " y " + s.navidad.disponibles + " de Navidad en " + anio + ".", s.ordinaria.disponibles < 0 || s.navidad.disponibles < 0 ? "warn" : "");
+    toast((orig ? "Periodo actualizado" : "Vacaciones añadidas") + ": " + rangoTexto(inicio, fin) + ", " + plural(r.dias.length, "día", "días") + ". Te " + (s.ordinaria.disponibles === 1 ? "queda 1 día ordinario" : "quedan " + s.ordinaria.disponibles + " días ordinarios") + (s.navidad.cupo > 0 || s.navidad.asignados > 0 ? " y " + s.navidad.disponibles + " de Navidad" : "") + " en " + anio + ".", s.ordinaria.disponibles < 0 || s.navidad.disponibles < 0 ? "warn" : "");
     UI.sel = inicio;
     if (yearOf(inicio) !== UI.anio && UI.vista === "calendario") {
       UI.anio = yearOf(inicio);
@@ -2596,6 +2597,11 @@
     document.querySelectorAll(".tab-link").forEach((a) => a.classList.toggle("hidden", !soyAdmin()));
     document.body.classList.toggle("sin-portal", !!(p && p.portal === false));
     document.body.classList.toggle("no-admin", !soyAdmin());
+    const cfgL = ST.datos.config;
+    document.querySelectorAll(".lg-li-ext").forEach((li) => li.classList.toggle("hidden", !(cfgL.extras || []).length));
+    if ($("lgExtTxt")) $("lgExtTxt").textContent = (cfgL.extras || []).map((e) => e.nombre).join(", ") + ": aprobado · pedido · por pedir";
+    document.querySelectorAll(".lg-li-comp").forEach((li) => li.classList.toggle("hidden", !cfgL.compensacion));
+    document.querySelectorAll(".lg-li-nav").forEach((li) => li.classList.toggle("hidden", !(cfgL.cupoNavidad > 0) && !Object.values(ST.datos.vacaciones).some((v) => v.bolsa === "navidad")));
     document.body.classList.toggle("sin-navidad", !(ST.datos.config.cupoNavidad > 0) && !Object.values(ST.datos.vacaciones).some((v) => v.bolsa === "navidad"));
     if (!soyAdmin() && UI.vista === "resumen") { UI.vista = "calendario"; setTimeout(render, 0); }
     $("copiarDeBtn").classList.toggle("hidden", !otros.some((id) => datosOtro(id)));
