@@ -440,7 +440,7 @@ async function subir(){
 async function descargar(){
   const u=ajustes().usuario;
   if(u&&u!=="principal"){status("Sin acceso",true);$("banner").hidden=false;$("banner").innerHTML='Esta app es solo de quien gestiona las cuentas. <a href="../">Volver a Vacaciones</a>.';let n=$("banner").nextElementSibling;while(n){if(n.tagName!=="SCRIPT")n.style.display="none";n=n.nextElementSibling}return}
-  if(!conectado()){status("Sin conectar",true);$("banner").hidden=false;$("banner").innerHTML='Esta app usa la misma conexión con GitHub que la de Vacaciones. Ábrela en <a href="../">Vacaciones → Ajustes</a> en este dispositivo, pega allí el token y vuelve.';return}
+  if(!conectado()){status("Sin conectar",true);pedirToken("Falta la conexión con GitHub en esta app.");return}
   $("banner").hidden=true;
   status("Descargando…");
   try{
@@ -450,7 +450,25 @@ async function descargar(){
     render();
     if(STN.pendiente()||STV.pendiente())await subir();
     else status("Sincronizado "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"}));
-  }catch(e){status("Sin conexión con GitHub",true)}
+  }catch(e){
+    status("Sin conexión con GitHub",true);
+    // Token caducado o cambiado: se puede pegar el nuevo aquí mismo
+    if(e&&(e.status===401||e.status===403||/401|403|Bad credentials/i.test(String(e.message||e))))pedirToken("El token guardado en esta app ya no vale (lo has cambiado o ha caducado).");
+  }
+}
+/** Pide el token aquí mismo: cada app instalada en el móvil guarda su propia copia */
+function pedirToken(motivo){
+  const b=$("banner");b.hidden=false;
+  b.innerHTML='<b>'+motivo+'</b><br>Pega tu token de GitHub (en Vacaciones → Ajustes → «Copiar mi token»):'+
+    '<div style="display:flex;gap:6px;margin-top:8px"><input id="tokNuevo" type="password" autocomplete="off" placeholder="github_pat_…" style="flex:1;min-width:0;padding:9px 10px;border-radius:9px;border:1px solid var(--line);font:inherit">'+
+    '<button id="tokGuardar" type="button" class="primary" style="padding:9px 14px">Conectar</button></div>';
+  $("tokGuardar").onclick=()=>{
+    const t=$("tokNuevo").value.trim();
+    if(!/^(github_pat_|ghp_)/.test(t)){alert("El token empieza por github_pat_");return}
+    const a=ajustes();a.token=t;if(!a.repo)a.repo="vacaciones-datos";
+    localStorage.setItem("vac.ajustes.v1",JSON.stringify(a));
+    b.hidden=true;descargar();
+  };
 }
 async function cargarOficial(){
   try{const r=await fetch("../calendario-oficial.json",{cache:"no-store"});if(!r.ok)throw 0;const of=await r.json();localStorage.setItem("vac.oficial.v1",JSON.stringify(of));ponerOficial(of);render()}catch(e){}

@@ -11,7 +11,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.17.3";
+  const APP_VERSION = "1.17.4";
 
   /* ------------------------------------------------------------------------
      1. Fechas (siempre texto AAAA-MM-DD, calculadas en UTC)
@@ -3664,6 +3664,12 @@
     $("copiarModal").addEventListener("click", (e) => { if (e.target === $("copiarModal")) cerrarCopiar(); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("copiarModal").classList.contains("hidden")) cerrarCopiar(); });
     $("pullBtn").addEventListener("click", () => (ST.ops.length ? subir() : descargar()).then(() => cargarCompartido()));
+    // Para pegarlo en la app de Niñeras instalada (en el móvil cada app guarda su propia copia)
+    $("copyTokenBtn").addEventListener("click", async () => {
+      if (!ST.ajustes.token) { toast("No hay token guardado en este dispositivo.", "warn"); return; }
+      try { await navigator.clipboard.writeText(ST.ajustes.token); toast("Token copiado. Pégalo en la app de Niñeras si te lo pide."); }
+      catch (e) { toast("No he podido copiarlo en este navegador.", "warn"); }
+    });
     $("forgetTokenBtn").addEventListener("click", () => {
       ST.ajustes.token = "";
       guardarLS(LS.ajustes, ST.ajustes);
